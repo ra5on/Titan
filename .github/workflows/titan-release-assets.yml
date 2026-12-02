@@ -73,7 +73,12 @@ jobs:
           echo "${digest#sha256:}  $directory/titan-amd64.img.xz" | sha256sum --check --strict
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-x86 qemu-utils ovmf tshark
-          if [[ -c /dev/kvm ]]; then sudo setfacl -m u:"$USER":rw /dev/kvm; fi
+          # A udev rule keeps KVM usable for every VM start: a plain ACL can be reset between boots
+          if [[ -c /dev/kvm ]]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+          fi
           mkdir -p packages/os/build
           xz -T0 -dc "$directory/titan-amd64.img.xz" | dd of=packages/os/build/umbrelos-amd64.img bs=64K conv=sparse status=none
           TITAN_EXPECTED_VERSION="$version" packages/os/test-titan-image.sh

@@ -12,9 +12,6 @@ cleanup() {
 trap cleanup EXIT
 qemu-img create -f qcow2 -F raw -b "$(realpath ../umbrelos-amd64.img)" boot.qcow2 96G
 cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
-accel=tcg
-cpu=max
-if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; cpu=host; fi
 
 boot() {
   local phase=$1 slot
@@ -25,6 +22,9 @@ boot() {
     disks+=(-drive "if=none,id=raid$slot,format=qcow2,file=$scratch/raid$slot.qcow2")
     disks+=(-device "ide-hd,drive=raid$slot,bus=raid-ahci.$((slot - 1)),serial=TITANRAID$slot,rotation_rate=7200")
   done
+  # Checked at every start, since the runner can lose access to KVM between boots
+  local accel=tcg cpu=max
+  if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; cpu=host; else echo "Booting $phase without KVM" >&2; fi
   qemu-system-x86_64 -machine "q35,accel=$accel" -cpu "$cpu" -smp 2 -m 4096 \
     -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,unit=1,format=raw,file=vars.fd \
