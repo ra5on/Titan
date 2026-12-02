@@ -826,8 +826,9 @@ async function verify(source: string, {releaseNotes, files}: {releaseNotes?: str
 	if (checked === 0) throw new Error(`None of the release's files are in ${files}`)
 }
 
-// Keeping the download server in step with releases/, which CI does on every push to staging (see
-// .github/workflows/sync-releases.yml), so a release's signatures and timestamps go out once they're merged.
+// Keeping the download server in step with releases/, which upstream umbrelOS CI does on every push to
+// staging (its sync-releases workflow, which Titan doesn't use), so a release's signatures and timestamps go
+// out once they're merged.
 // It only ever adds to what's there:
 //
 // - a manifest's signature file, if it has every valid signer the one on the server has and more;
