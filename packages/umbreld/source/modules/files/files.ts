@@ -347,22 +347,27 @@ export default class Files {
 		if (await this.#umbreld.user.getAccountHomeFolders(OWNER_USER_ID)) return
 		const home = this.getBaseDirectory('/Home')
 		const folders = defaultHomeFolderNames(language)
+		const emptyLegacyFolders: string[] = []
 		for (const role of HOME_FOLDER_ROLES) {
 			const legacyName = legacyHomeFolderNames[role]
 			if (folders[role] === legacyName) continue
-			const legacySystemPath = nodePath.join(home, legacyName)
-			if (!(await fse.pathExists(legacySystemPath))) continue
-			// rmdir only removes an empty folder. Anything in it, and it stays the folder for its role.
-			const removed = await fse.rmdir(legacySystemPath).then(
-				() => true,
-				() => false,
-			)
-			if (!removed) {
-				this.logger.log(`Keeping '${legacyName}' as the owner's ${role} folder since it isn't empty`)
-				folders[role] = legacyName
+			const entries = await fse.readdir(nodePath.join(home, legacyName)).catch(() => undefined)
+			if (!entries) continue
+			if (entries.length === 0) {
+				emptyLegacyFolders.push(nodePath.join(home, legacyName))
+				continue
 			}
+			// Something is in it: it stays the folder for its role
+			this.logger.log(`Keeping '${legacyName}' as the owner's ${role} folder since it isn't empty`)
+			folders[role] = legacyName
 		}
+		// Stored before the English folders go, so that watching for deleted
+		// favorites already goes by the new names
 		await this.#umbreld.user.setAccountHomeFolders(OWNER_USER_ID, folders)
+		for (const folder of emptyLegacyFolders) {
+			// rmdir only removes a folder still empty
+			await fse.rmdir(folder).catch((error) => this.logger.error(`Failed to remove '${folder}'`, error))
+		}
 		await this.firstRun()
 	}
 
