@@ -4,7 +4,7 @@ import {join} from 'node:path'
 
 import {expect, test, vi} from 'vitest'
 
-import {OFFICIAL_APP_STORE_REPO, UMBREL_APP_STORE_REPO} from '../../constants.ts'
+import {OFFICIAL_APP_STORE_REPO, TITAN_CATALOG_REPO, UMBREL_APP_STORE_REPO} from '../../constants.ts'
 import type Umbreld from '../../index.ts'
 import type {Context} from '../server/trpc/context.ts'
 import {readManifestInDirectory} from './app.ts'
@@ -66,37 +66,42 @@ test('apps.list returns catalog icons for existing official, bundled and communi
 		const server = {
 			dataDirectory,
 			version: '2.1.0-beta.2',
-			store: {get: async (key: string) => key === 'appRepositories' ? [communityUrl] : undefined},
+			store: {get: async (key: string) => (key === 'appRepositories' ? [communityUrl] : undefined)},
 			logger: {...logger, createChildLogger: () => logger},
 		} as unknown as Umbreld
 		const store = new AppStore(server, {defaultAppStoreRepo: UMBREL_APP_STORE_REPO})
-		const [bundled, official, community] = await store.getRepositories()
+		const [, bundled, official, community] = await store.getRepositories()
 		await mkdir(community.path, {recursive: true})
 		await writeFile(join(community.path, 'umbrel-app-store.yml'), 'id: community\nname: Community\n')
 		const template = (await readFile(join(bundled.path, 'freshrss/umbrel-app.yml'), 'utf8')).replace(/^icon: .*\n/m, '')
-		const instances = await Promise.all(['freshrss', 'tailscale', 'murmur', 'community-example'].map(async (id) => {
-			const manifest = template.replace(/^id: freshrss$/m, `id: ${id}`)
-			if (id !== 'freshrss') {
-				const repository = id === 'community-example' ? community : official
-				const directory = join(repository.path, id)
+		const instances = await Promise.all(
+			['freshrss', 'tailscale', 'murmur', 'community-example'].map(async (id) => {
+				const manifest = template.replace(/^id: freshrss$/m, `id: ${id}`)
+				if (id !== 'freshrss') {
+					const repository = id === 'community-example' ? community : official
+					const directory = join(repository.path, id)
+					await mkdir(directory, {recursive: true})
+					const icon = id === 'community-example' ? 'https://example.com/community.svg' : ''
+					await writeFile(join(directory, 'umbrel-app.yml'), icon ? `${manifest}\nicon: ${icon}\n` : manifest)
+				}
+				const directory = join(dataDirectory, 'app-data', id)
 				await mkdir(directory, {recursive: true})
-				const icon = id === 'community-example' ? 'https://example.com/community.svg' : ''
-				await writeFile(join(directory, 'umbrel-app.yml'), icon ? `${manifest}\nicon: ${icon}\n` : manifest)
-			}
-			const directory = join(dataDirectory, 'app-data', id)
-			await mkdir(directory, {recursive: true})
-			await writeFile(join(directory, 'umbrel-app.yml'), id === 'murmur' ? `${manifest}\nicon: https://example.com/murmur.svg\n` : manifest)
-			return {
-				id,
-				readManifest: () => readManifestInDirectory(directory),
-				getSelectedDependencies: async () => [],
-				shouldAutoStart: async () => true,
-				getAppProxyAuth: async () => true,
-				getStorageSettings: async () => [],
-				getEnvironmentSettings: async () => [],
-				store: {get: async () => undefined},
-			}
-		}))
+				await writeFile(
+					join(directory, 'umbrel-app.yml'),
+					id === 'murmur' ? `${manifest}\nicon: https://example.com/murmur.svg\n` : manifest,
+				)
+				return {
+					id,
+					readManifest: () => readManifestInDirectory(directory),
+					getSelectedDependencies: async () => [],
+					shouldAutoStart: async () => true,
+					getAppProxyAuth: async () => true,
+					getStorageSettings: async () => [],
+					getEnvironmentSettings: async () => [],
+					store: {get: async () => undefined},
+				}
+			}),
+		)
 		const caller = appsRouter.createCaller({
 			umbreld: server,
 			appStore: store,
@@ -128,13 +133,17 @@ test('includes official apps once in the Titan storefront and resolves their ins
 		} as unknown as Umbreld
 		const store = new AppStore(server, {defaultAppStoreRepo: UMBREL_APP_STORE_REPO})
 		const repositories = await store.getRepositories()
-		expect(repositories.map(({url}) => url)).toEqual([UMBREL_APP_STORE_REPO, OFFICIAL_APP_STORE_REPO])
-		const [bundled, official] = repositories
+		expect(repositories.map(({url}) => url)).toEqual([
+			TITAN_CATALOG_REPO,
+			UMBREL_APP_STORE_REPO,
+			OFFICIAL_APP_STORE_REPO,
+		])
+		const [titan, bundled, official] = repositories
 
 		expect((await store.publicRegistry())[0].apps.map(({id}) => id)).toEqual(['freshrss'])
 
 		const manifest = await readFile(join(bundled.path, 'freshrss/umbrel-app.yml'), 'utf8')
-		for (const id of ['freshrss', 'official-example']) {
+		for (const id of ['freshrss', 'official-example', 'murmur']) {
 			const directory = join(official.path, id)
 			await mkdir(directory, {recursive: true})
 			await writeFile(
@@ -146,10 +155,19 @@ test('includes official apps once in the Titan storefront and resolves their ins
 			)
 		}
 
+		// Titan's own catalog takes the place of an official app with the same ID
+		await mkdir(join(titan.path, 'murmur'), {recursive: true})
+		await writeFile(
+			join(titan.path, 'murmur/umbrel-app.yml'),
+			manifest.replace(/^id: freshrss$/m, 'id: murmur').replace(/^version: .*$/m, 'version: "0.15.4-de"'),
+		)
+
 		const [catalog, ...remaining] = await store.publicRegistry()
 		expect(remaining).toEqual([])
-		expect(catalog.apps.map(({id}) => id)).toEqual(['freshrss', 'official-example'])
-		expect(catalog.apps[1]).toMatchObject({
+		expect(catalog.apps.map(({id}) => id)).toEqual(['freshrss', 'murmur', 'official-example'])
+		expect(catalog.apps.find(({id}) => id === 'murmur')?.version).toBe('0.15.4-de')
+		await expect(store.getAppTemplateFilePath('murmur')).resolves.toBe(join(titan.path, 'murmur'))
+		expect(catalog.apps[2]).toMatchObject({
 			compatible: true,
 			icon: 'https://getumbrel.github.io/umbrel-apps-gallery/official-example/icon.svg',
 			gallery: ['https://getumbrel.github.io/umbrel-apps-gallery/official-example/1.webp'],

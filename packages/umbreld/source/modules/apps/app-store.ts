@@ -1,6 +1,6 @@
 import pRetry from 'p-retry'
 
-import {OFFICIAL_APP_STORE_REPO, UMBREL_APP_STORE_REPO} from '../../constants.ts'
+import {OFFICIAL_APP_STORE_REPO, TITAN_CATALOG_REPO, UMBREL_APP_STORE_REPO} from '../../constants.ts'
 
 import type Umbreld from '../../index.ts'
 import runEvery from '../utilities/run-every.ts'
@@ -139,9 +139,12 @@ export default class AppStore {
 		const urls =
 			this.defaultAppStoreRepo === UMBREL_APP_STORE_REPO
 				? [
+						TITAN_CATALOG_REPO,
 						UMBREL_APP_STORE_REPO,
 						OFFICIAL_APP_STORE_REPO,
-						...repositoryUrls.filter((url) => url !== UMBREL_APP_STORE_REPO && !isOfficialAppRepository(url)),
+						...repositoryUrls.filter(
+							(url) => url !== UMBREL_APP_STORE_REPO && url !== TITAN_CATALOG_REPO && !isOfficialAppRepository(url),
+						),
 					]
 				: repositoryUrls
 
@@ -186,14 +189,16 @@ export default class AppStore {
 		const registry = await this.registry()
 		const bundled = registry.find(({url}) => url === UMBREL_APP_STORE_REPO)
 		const official = registry.find(({url}) => url === OFFICIAL_APP_STORE_REPO)
-		if (bundled && official) {
-			const bundledIds = new Set(bundled.apps.map(({id}) => id))
-			bundled.apps = [...bundled.apps, ...official.apps.filter(({id}) => !bundledIds.has(id))].sort((a, b) =>
-				a.id.localeCompare(b.id),
-			)
+		const titan = registry.find(({url}) => url === TITAN_CATALOG_REPO)
+		// One storefront: Titan's catalog first, then the bundled apps, then the official ones
+		if (bundled) {
+			const apps = new Map<string, (typeof bundled.apps)[number]>()
+			for (const source of [titan, bundled, official])
+				for (const app of source?.apps ?? []) if (!apps.has(app.id)) apps.set(app.id, app)
+			bundled.apps = [...apps.values()].sort((a, b) => a.id.localeCompare(b.id))
 		}
 		return sanitizeRegistry(
-			bundled ? registry.filter(({url}) => url !== OFFICIAL_APP_STORE_REPO) : registry,
+			bundled ? registry.filter(({url}) => url !== OFFICIAL_APP_STORE_REPO && url !== TITAN_CATALOG_REPO) : registry,
 			this.#umbreld.version,
 		)
 	}
@@ -213,7 +218,11 @@ export default class AppStore {
 	// Repository URLs are management data and remain owner-only.
 	async listRepositories() {
 		return (await this.registry())
-			.filter(({url}) => this.defaultAppStoreRepo !== UMBREL_APP_STORE_REPO || url !== OFFICIAL_APP_STORE_REPO)
+			.filter(
+				({url}) =>
+					this.defaultAppStoreRepo !== UMBREL_APP_STORE_REPO ||
+					(url !== OFFICIAL_APP_STORE_REPO && url !== TITAN_CATALOG_REPO),
+			)
 			.map(({url, meta}) => ({url, meta: {id: meta.id, name: meta.name}}))
 	}
 
@@ -248,7 +257,8 @@ export default class AppStore {
 	async removeRepository(url: string) {
 		if (
 			this.defaultAppStoreRepo === url ||
-			(this.defaultAppStoreRepo === UMBREL_APP_STORE_REPO && isOfficialAppRepository(url))
+			(this.defaultAppStoreRepo === UMBREL_APP_STORE_REPO &&
+				(isOfficialAppRepository(url) || url === TITAN_CATALOG_REPO))
 		) {
 			throw new Error(`Cannot remove default repository`)
 		}

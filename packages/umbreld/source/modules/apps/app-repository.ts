@@ -12,7 +12,12 @@ import type Umbreld from '../../index.ts'
 import randomToken from '../utilities/random-token.ts'
 import {type AppRepositoryMeta, type AppManifest, validateManifest} from './schema.ts'
 import {fileURLToPath} from 'node:url'
-import {OFFICIAL_APP_STORE_GALLERY, OFFICIAL_APP_STORE_REPO, UMBREL_APP_STORE_REPO} from '../../constants.ts'
+import {
+	OFFICIAL_APP_STORE_GALLERY,
+	OFFICIAL_APP_STORE_REPO,
+	TITAN_CATALOG_REPO,
+	UMBREL_APP_STORE_REPO,
+} from '../../constants.ts'
 
 async function readYaml(path: string) {
 	return yaml.load(await fse.readFile(path, 'utf8'))
@@ -139,7 +144,8 @@ export default class AppRepository {
 			this.logger.log(`Newer version of ${this.url} available, updating`)
 			await this.atomicClone()
 			this.logger.log(`Updated ${this.url}!`)
-			if (this.url === OFFICIAL_APP_STORE_REPO) this.#umbreld.eventBus.emit('apps:catalog:change', {})
+			if (this.url === OFFICIAL_APP_STORE_REPO || this.url === TITAN_CATALOG_REPO)
+				this.#umbreld.eventBus.emit('apps:catalog:change', {})
 		}
 
 		return this.isUpdated()
@@ -153,7 +159,7 @@ export default class AppRepository {
 
 		// The bundled and official templates share the main Titan storefront.
 		const official = this.url === OFFICIAL_APP_STORE_REPO
-		if (this.url === UMBREL_APP_STORE_REPO || official) {
+		if (this.url === UMBREL_APP_STORE_REPO || this.url === TITAN_CATALOG_REPO || official) {
 			meta = {
 				id: 'umbrel-app-store',
 				name: 'Titan App-Katalog',
