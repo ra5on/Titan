@@ -987,6 +987,8 @@ export default class Apps {
 		const appDataDirectory = `${this.#umbreld.dataDirectory}/app-data/${appId}`
 		await fse.mkdirp(appDataDirectory)
 
+		// Titan's own catalog is checked once more right before its template is copied
+		await this.#umbreld.appStore.assertTemplateAllowed(appId, appTemplatePath)
 		// We use rsync to copy to preserve permissions
 		await $`rsync --archive --verbose --exclude ".gitkeep" ${appTemplatePath}/. ${appDataDirectory}`
 

@@ -1,13 +1,18 @@
 import fse from 'fs-extra'
 import pRetry from 'p-retry'
 
-import {OFFICIAL_APP_STORE_REPO, TITAN_CATALOG_REPO, UMBREL_APP_STORE_REPO} from '../../constants.ts'
+import {
+	OFFICIAL_APP_STORE_REPO,
+	TITAN_CATALOG_OVERRIDES,
+	TITAN_CATALOG_REPO,
+	UMBREL_APP_STORE_REPO,
+} from '../../constants.ts'
 
 import type Umbreld from '../../index.ts'
 import runEvery from '../utilities/run-every.ts'
 import AppRepository from './app-repository.ts'
 import {isManifestVersionCompatible} from './manifest-compatibility.ts'
-import {filterTitanCatalogApps, readComposeImagePinningProblem} from './titan-catalog-policy.ts'
+import {filterTitanCatalogApps, titanTemplateProblem} from './titan-catalog-policy.ts'
 
 type RepositoryRegistry = Awaited<ReturnType<AppRepository['readRegistry']>>
 type RegistryApp = RepositoryRegistry['apps'][number]
@@ -200,7 +205,7 @@ export default class AppStore {
 				),
 				otherCatalogsKnown: officialKnown,
 				// The template installs and updates copy, at the path getAppTemplateFilePath gives
-				readProblem: (appId) => readComposeImagePinningProblem(`${titanPath}/${appId}`),
+				readProblem: (appId) => this.#titanTemplateProblem(appId, titanPath, registry, repositories),
 				onDrop: (appId, reason) => {
 					const key = `${appId}\0${reason}`
 					if (this.#droppedTitanApps.has(key)) return
@@ -211,6 +216,27 @@ export default class AppStore {
 		}
 
 		return registry
+	}
+
+	// Checks a template of Titan's catalog. An allowed replacement is compared with the official or bundled
+	// app of the same ID, as this registry read finds it.
+	async #titanTemplateProblem(
+		appId: string,
+		titanPath: string,
+		registry: RepositoryRegistry[],
+		repositories: AppRepository[],
+	) {
+		const original = [OFFICIAL_APP_STORE_REPO, UMBREL_APP_STORE_REPO]
+			.map((url) => ({
+				read: registry.find((repository) => repository.url === url),
+				path: repositories.find((repository) => repository.url === url)?.path,
+			}))
+			.find(({read}) => read?.apps.some((app) => app.id === appId))
+		return titanTemplateProblem({
+			directory: `${titanPath}/${appId}`,
+			officialDirectory: original?.path && `${original.path}/${appId}`,
+			replacesOfficial: TITAN_CATALOG_OVERRIDES.includes(appId),
+		})
 	}
 
 	// Public app-store data shared with both owner and member dashboards. Keep
@@ -312,6 +338,16 @@ export default class AppStore {
 		return true
 	}
 
+	// Throws if the template at templatePath is one of Titan's catalog that may not be installed. Installs and
+	// updates check it again right before copying it, in case the catalog changed since it was resolved.
+	async assertTemplateAllowed(appId: string, templatePath: string) {
+		const repositories = await this.getRepositories()
+		const titanPath = repositories.find(({url}) => url === TITAN_CATALOG_REPO)?.path
+		if (!titanPath || templatePath !== `${titanPath}/${appId}`) return
+		const problem = await this.#titanTemplateProblem(appId, titanPath, await this.registry([appId]), repositories)
+		if (problem) throw new Error(`[app-template-not-allowed] ${appId} from the Titan catalog ${problem}`)
+	}
+
 	async getAppTemplateFilePath(appId: string) {
 		// Throw on invalid appId
 		if (!/^[a-zA-Z0-9-_]+$/.test(appId)) throw new Error(`Invalid app ID: ${appId}`)
@@ -322,7 +358,10 @@ export default class AppStore {
 		const repositories = await this.getRepositories()
 		const repoPath = repositories.find((repository) => repository.url === resolvedApp.repository.url)?.path
 		if (!repoPath) throw new Error(`Repository path not found for ${resolvedApp.repository.url}`)
+		const templatePath = `${repoPath}/${appId}`
+		// Checked again as it's handed out, right before installs and updates copy it
+		await this.assertTemplateAllowed(appId, templatePath)
 
-		return `${repoPath}/${appId}`
+		return templatePath
 	}
 }

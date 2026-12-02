@@ -30,6 +30,7 @@ function createApps(umbrelVersion: string) {
 		},
 		appStore: {
 			getAppTemplateFilePath: vi.fn(async () => '/app-template'),
+			assertTemplateAllowed: vi.fn(async () => {}),
 		},
 		files: {resolveStorageDestination},
 		machines: {assertAppPortAvailable},

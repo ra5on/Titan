@@ -157,6 +157,10 @@ test('includes official apps once in the Titan storefront and resolves their ins
 					.replace(/^icon: .*\n/m, '')
 					.replace('gallery: []', 'gallery: [1.webp]'),
 			)
+			await writeFile(
+				join(directory, 'docker-compose.yml'),
+				compose(`ghcr.io/getumbrel/${id}@sha256:${'cd'.repeat(32)}`),
+			)
 		}
 
 		// Titan's own catalog takes the place of an official app with the same ID it's allowed to replace
@@ -215,8 +219,9 @@ test("Titan's catalog only replaces allowed official apps, and only with images 
 		await writeApp(titan.path, 'titan-example', 'titan', PINNED_IMAGE)
 		await writeApp(titan.path, 'titan-unpinned', 'titan', 'ghcr.io/ra5on/example:1.0')
 
-		// Until the official catalog has been read, only the allowed replacements are known to be safe
-		expect((await store.publicRegistry())[0].apps.map(({id}) => id)).toEqual(['freshrss', 'murmur'])
+		// Until the official catalog has been read, no app of Titan's is known to be safe: new apps could replace
+		// official ones, and the allowed replacement can't be compared with the official app
+		expect((await store.publicRegistry())[0].apps.map(({id}) => id)).toEqual(['freshrss'])
 		expect(await version('freshrss')).not.toBe('titan')
 
 		await writeApp(official.path, 'murmur', 'official', PINNED_IMAGE)
