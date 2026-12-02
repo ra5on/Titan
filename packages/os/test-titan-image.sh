@@ -18,6 +18,7 @@ if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; cpu=host; fi
 
 boot() {
   local phase=$1 slot
+  current_phase=$phase
   local disks=()
   shift
   for slot in "$@"; do
@@ -45,7 +46,11 @@ wait_for_shutdown() {
 }
 
 storage_test() {
-  node ../../../umbreld/scripts/test-titan-storage.mjs "$1" "$scratch/password" "$scratch/pools.json"
+  if ! node ../../../umbreld/scripts/test-titan-storage.mjs "$1" "$scratch/password" "$scratch/pools.json"; then
+    echo "Storage test phase '$1' failed. Last lines of the VM console:" >&2
+    tail -c 4000 "$current_phase-serial.log" | tr -cd '[:print:]\n' >&2 || true
+    return 1
+  fi
 }
 
 boot desktop

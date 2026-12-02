@@ -28,6 +28,8 @@ for (let attempt = 0; !token && attempt < 120; attempt++) {
 		token = await unauthenticated.user.login.mutate({password})
 	} catch (error) {
 		if (attempt === 119) throw error
+		if (attempt % 12 === 0)
+			console.error(`Waiting to sign in (${phase}): ${error.message} ${error.cause?.cause?.code ?? ''}`)
 		await sleep(5000)
 	}
 }
@@ -43,9 +45,19 @@ const waitFor = async (check, message, attempts = 60) => {
 	throw new Error(message)
 }
 const paths = (listing) => listing.files.map(({path}) => path)
+// Titan powers off before its answer arrives, so a lost connection or no answer within a minute counts as
+// done. The shell script then checks that the VM really stopped.
+const shutdown = () =>
+	Promise.race([
+		client.system.shutdown.mutate().catch((error) => {
+			const reason = `${error.message} ${error.cause?.message ?? ''} ${error.cause?.cause?.code ?? ''}`
+			if (!/fetch failed|ECONNREFUSED|ECONNRESET|socket hang up|terminated|other side closed/i.test(reason)) throw error
+		}),
+		sleep(60_000),
+	]).then(() => process.exit(0))
 
 if (phase === 'shutdown') {
-	await client.system.shutdown.mutate()
+	await shutdown()
 } else if (phase === 'create') {
 	const devices = await client.hardware.dataPools.availableDevices.query()
 	const disks = [1, 2, 3, 4].map((number) => {
@@ -88,7 +100,7 @@ if (phase === 'shutdown') {
 	}
 	await writeFile(poolsFile, JSON.stringify(pools), {mode: 0o600})
 	console.log('Created two independent mirrors and verified disk reservation, Files and HDD settings')
-	await client.system.shutdown.mutate()
+	await shutdown()
 } else if (phase === 'degraded') {
 	const originals = JSON.parse(await readFile(poolsFile, 'utf8'))
 	const degraded = originals.find(({name}) => name === 'VMs')
@@ -157,7 +169,7 @@ if (phase === 'shutdown') {
 	)
 	assert.ok(!(await client.files.list.query({path: '/External'})).files.some(({name}) => name === 'VMs'))
 	console.log('Deleted a pool and freed its disks, and forgot the absent pool')
-	await client.system.shutdown.mutate()
+	await shutdown()
 } else if (phase === 'leftover') {
 	// The disks of the forgotten pool are back. They are offered for clearing, not for new pools.
 	const originals = JSON.parse(await readFile(poolsFile, 'utf8'))
