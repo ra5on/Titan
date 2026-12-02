@@ -1,0 +1,62 @@
+name: Checks
+# Typecheck, unit tests and lint for umbreld and the web interface. The image build and boot test
+# stay in ci.yml, which only runs on main.
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  umbreld:
+    name: umbreld
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: packages/umbreld
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      # With install scripts, so native modules like better-sqlite3 are built for this Node version
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      # Unit tests only: *.integration.test.ts and *.vm.test.ts need a running umbrelOS, Docker or a VM.
+      # The app script tests need yq, which the runner image has. Some tests compare file modes, so
+      # files are created with the usual umask.
+      - name: Unit tests
+        run: |
+          umask 022
+          npm run test:unit
+  ui:
+    name: Web interface
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      # The web interface imports umbreld's API types
+      - name: Install umbreld types
+        working-directory: packages/umbreld
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install dependencies
+        working-directory: packages/ui
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        working-directory: packages/ui
+        run: NODE_OPTIONS=--max-old-space-size=4096 npm run typecheck
+      - name: Lint
+        working-directory: packages/ui
+        run: npm run lint
+      # Vitest runs the component and hook tests, node:test the *.unit.test.ts files
+      - name: Tests
+        working-directory: packages/ui
+        run: |
+          npm test
+          npm run test:unit
