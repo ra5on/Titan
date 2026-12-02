@@ -10,6 +10,8 @@ import {
 	ReleaseVerificationError,
 	findUpdateBundle,
 	findUpdateScript,
+	isNewerRelease,
+	isTitanVersion,
 	selectReleaseNotes,
 	formatManifestMessage,
 	formatReleaseNotesMessage,
@@ -496,6 +498,52 @@ describe('parseReleaseManifest()', () => {
 	})
 })
 
+describe('isTitanVersion()', () => {
+	test.each(['0.1', '0.4', '0.9', '1.0', '12.3', '0.4.1', '0.4.10', '0.9.2'])('accepts %s', (version) => {
+		expect(isTitanVersion(version)).toBe(true)
+	})
+
+	test.each([
+		'0.0',
+		'0.0.1',
+		'0.4.0',
+		'00.4',
+		'0.04',
+		'0.4.01',
+		'0.10',
+		'0.4.1.1',
+		'0.4-beta',
+		'0.4.1-beta.1',
+		'v0.4',
+		'',
+		'0',
+		// Upstream SemVer
+		'1.0.2',
+		'2.1.1',
+	])('rejects %j', (version) => {
+		expect(isTitanVersion(version)).toBe(false)
+	})
+})
+
+describe('isNewerRelease()', () => {
+	test.each([
+		['0.4.1', '0.4', true],
+		['0.5', '0.4.1', true],
+		['0.4.10', '0.4.9', true],
+		['1.0', '0.9.3', true],
+		['0.4', '0.4.1', false],
+		['0.4.1', '0.4.1', false],
+		['0.4.9', '0.4.10', false],
+		['2.1.0-beta.2', '0.4.1', false],
+		['2.1.0', '2.0.0', true],
+		['0.4.1', '2.0.0', false],
+		['2.1.1', '2.1.0', true],
+		['2.1.1', '0.4.1', false],
+	])('offers %s to a device on %s: %s', (candidate, installed, newer) => {
+		expect(isNewerRelease(candidate, installed)).toBe(newer)
+	})
+})
+
 describe('selectReleaseNotes()', () => {
 	const releaseNotes = [
 		'General notes',
@@ -529,6 +577,13 @@ describe('selectReleaseNotes()', () => {
 	test('shows notes without sections as they are', () => {
 		expect(selectReleaseNotes("## What's new\n\n- Faster\n", '2.0.0')).toBe("## What's new\n\n- Faster")
 		expect(selectReleaseNotes('', '2.0.0')).toBe('')
+	})
+
+	test('matches Titan versions, fix releases too', () => {
+		const notes = 'General\n<!-- umbrelOS from 0.4.x -->\nFor 0.4'
+		expect(selectReleaseNotes(notes, '0.4')).toBe('For 0.4')
+		expect(selectReleaseNotes(notes, '0.4.1')).toBe('For 0.4')
+		expect(selectReleaseNotes(notes, '0.3')).toBe('General')
 	})
 
 	test('matches prereleases too', () => {

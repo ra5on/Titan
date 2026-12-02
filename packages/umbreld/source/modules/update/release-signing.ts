@@ -576,13 +576,29 @@ export async function verifyRelease({
 // File: umbrelos-amd64.img.xz sha256:<hex>
 // File: umbrelos-amd64.update sha256:<hex> bundle:sha512-256:<hex> boot-flow:grub arch:amd64
 // File: update.sh sha256:<hex> type:update-script
+//
+// Titan's own versions are X.Y (0.4), and in the 0.x series also 0.Y.Z for a fix release of 0.Y
+// (0.4.1). Z starts at 1, so 0.4 and 0.4.0 can't both be releases, and no part has a leading zero.
+// Upstream umbrelOS uses SemVer from 1.0.0 on, so a three-part version is Titan's only below 1.0:
+// 2.1.1 stays upstream's. Titan 1.0 and later will need another way to tell its fix releases apart.
 export function isTitanVersion(version: string) {
-	return /^(0|[1-9][0-9]*)\.[0-9]$/.test(version) && version !== '0.0' && semver.valid(`${version}.0`) !== null
+	return (
+		(/^(0|[1-9][0-9]*)\.[0-9]$/.test(version) || /^0\.[1-9]\.[1-9][0-9]*$/.test(version)) &&
+		version !== '0.0' &&
+		semver.valid(titanSemver(version)) !== null
+	)
+}
+
+// A Titan version as SemVer, for comparing and matching ranges: 0.4 is 0.4.0
+function titanSemver(version: string) {
+	return version.split('.').length === 2 ? `${version}.0` : version
 }
 
 // Archived upstream manifests use SemVer. Only compare versions within the same release series.
 export function isNewerRelease(candidate: string, installed: string) {
-	if (isTitanVersion(installed)) return isTitanVersion(candidate) && semver.gt(`${candidate}.0`, `${installed}.0`)
+	if (isTitanVersion(installed)) {
+		return isTitanVersion(candidate) && semver.gt(titanSemver(candidate), titanSemver(installed))
+	}
 	return !isTitanVersion(candidate) && semver.gt(candidate, installed)
 }
 
@@ -661,7 +677,7 @@ export function selectReleaseNotes(releaseNotes: string, installedVersion: strin
 			.join('\n')
 			.replace(/^\n+|\n+$/g, '')
 	const section = sections.findIndex(
-		({range}) => semver.validRange(range) && semver.satisfies(isTitanVersion(installedVersion) ? `${installedVersion}.0` : installedVersion, range, {includePrerelease: true}),
+		({range}) => semver.validRange(range) && semver.satisfies(isTitanVersion(installedVersion) ? titanSemver(installedVersion) : installedVersion, range, {includePrerelease: true}),
 	)
 	if (section === -1) return text(0, sections[0]?.index)
 	return text(sections[section].index + 1, sections[section + 1]?.index)
