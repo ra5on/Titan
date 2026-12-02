@@ -135,7 +135,7 @@ export default class Update {
 		} catch (error) {
 			this.logger.error('Failed to detect boot flow', error)
 		}
-		this.logger.log(`umbrelOS ${release.version} doesn't include an update for this device`)
+		this.logger.log(`Version ${release.version} doesn't include an update for this device`)
 		return false
 	}
 
@@ -191,7 +191,7 @@ export default class Update {
 			const {release} = found
 			if (!releaseUrl && !isNewerRelease(release, this.#umbreld.releaseVersion)) {
 				throw new ReleaseVerificationError(
-					`umbrelOS ${release.version} isn't newer than the installed ${this.#umbreld.releaseVersion}`,
+					`Version ${release.version} isn't newer than the installed version ${this.#umbreld.releaseVersion}`,
 				)
 			}
 

@@ -189,7 +189,7 @@ describe('installRelease()', () => {
 		],
 	])('refuses a release %s', async (_description, files) => {
 		await expect(install(files)).rejects.toThrow(
-			new UpdateError("umbrelOS 2.1.0 doesn't include an update for this device"),
+			new UpdateError("Version 2.1.0 doesn't include an update for this device"),
 		)
 		expect(await installed()).toBeUndefined()
 	})
@@ -254,7 +254,7 @@ describe('installRelease()', () => {
 			const fixOnly = script('true')
 			await expect(
 				install({'umbrelos-amd64.update': bundle('01'), 'update.sh': updateScript(fixOnly)}, {script: fixOnly}),
-			).rejects.toThrow("umbrelOS 2.1.0 doesn't include an update for this device")
+			).rejects.toThrow("Version 2.1.0 doesn't include an update for this device")
 		})
 
 		test.each([

@@ -321,12 +321,12 @@ describe('Release signing', () => {
 			{
 				refusal: "a release that isn't newer",
 				options: () => ({signer: alice, version: '1.7.4'}),
-				error: () => `umbrelOS 1.7.4 isn't newer than the installed ${installedVersion}`,
+				error: () => `Version 1.7.4 isn't newer than the installed version ${installedVersion}`,
 			},
 			{
 				refusal: "a release without this device's update bundle",
 				options: () => ({signer: alice, bundle: 'umbrelos-pi.update'}),
-				error: "umbrelOS 99.0.0 doesn't include an update for this device",
+				error: "Version 99.0.0 doesn't include an update for this device",
 			},
 		])('refuses $refusal', async ({options, error}) => {
 			const release = await publish(options())

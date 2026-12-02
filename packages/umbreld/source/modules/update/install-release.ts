@@ -58,7 +58,7 @@ export async function installRelease({
 	const device = await getDevice()
 	const bundle = findUpdateBundle(release, device)
 	const script = findUpdateScript(release, device)
-	const noUpdate = () => new UpdateError(`umbrelOS ${release.version} doesn't include an update for this device`)
+	const noUpdate = () => new UpdateError(`Version ${release.version} doesn't include an update for this device`)
 	if (!bundle && !script) throw noUpdate()
 
 	if (script) {

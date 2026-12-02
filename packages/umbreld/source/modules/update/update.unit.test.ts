@@ -199,7 +199,7 @@ describe('Update', () => {
 			const piBundle = {sha256: 'ef'.repeat(32), bundle: bundleHash, bootFlow: 'rpi-tryboot', arch: 'arm64'}
 			await publishRelease('2.1.0', alice, {files: {'umbrelos-pi.update': piBundle}})
 			expect((await createUpdate().checkUpdate()).available).toBe(false)
-			expect(logs).toContain("umbrelOS 2.1.0 doesn't include an update for this device")
+			expect(logs).toContain("Version 2.1.0 doesn't include an update for this device")
 
 			// An update script for this device can install it
 			const updateScript = {sha256: '12'.repeat(32), type: 'update-script', bootFlow: 'grub'}
@@ -455,7 +455,7 @@ describe('Update', () => {
 			{
 				refusal: "a release that isn't newer",
 				publish: () => publishRelease('2.0.0', alice),
-				error: "umbrelOS 2.0.0 isn't newer than the installed 2.0.0",
+				error: "Version 2.0.0 isn't newer than the installed version 2.0.0",
 			},
 			{
 				refusal: 'an unsigned release from the update server',
