@@ -42,6 +42,7 @@ import {
 } from '@/features/files/constants'
 import {useCloudAccounts} from '@/features/files/hooks/use-cloud'
 import {useCloudBadge} from '@/features/files/hooks/use-cloud-badge'
+import {useHomeFolders, useHomePath} from '@/features/files/hooks/use-home-path'
 import {MachineFolderMetadata} from '@/features/files/hooks/use-machine-folder'
 import {useNetworkDeviceType} from '@/features/files/hooks/use-network-device-type'
 import {useNetworkStorage} from '@/features/files/hooks/use-network-storage'
@@ -52,7 +53,7 @@ import {CLOUD_SELF_TILE_BRANDS, cloudAccountBrand} from '@/features/files/utils/
 import {splitFileName} from '@/features/files/utils/format-filesystem-name'
 import {isDirectoryANetworkDevice} from '@/features/files/utils/is-directory-a-network-device-or-share'
 import {isDirectoryAnExternalDrivePartition} from '@/features/files/utils/is-directory-an-external-drive-partition'
-import {homeFolderRoleByName, type HomeFolderRole} from '@/features/files/utils/localized-folder-name'
+import {homeFolderRole, homeFolderRoleByName, type HomeFolderRole} from '@/features/files/utils/localized-folder-name'
 import {OsIcon} from '@/features/machines/components/os-icon'
 import type {Machine} from '@/features/machines/types'
 import {MomentScrubber} from '@/features/search/moment-scrubber'
@@ -333,6 +334,8 @@ const FolderIcon = ({
 	const memberHome = path.match(/^(\/Users\/[^/]+)(?:\/|$)/)?.[1]
 	const memberTrash = path.match(/^\/Users\/[^/]+\/Trash$/)?.[0]
 	const homeRoot = memberHome ?? HOME_PATH
+	const ownHomePath = useHomePath()
+	const ownHomeFolders = useHomeFolders()
 
 	if (path === homeRoot) {
 		return <HomeIcon className={className} />
@@ -353,8 +356,11 @@ const FolderIcon = ({
 
 	const FolderComponent = useAnimatedIcon ? AnimatedFolderIcon : SimpleFolderIcon
 
-	// The folders Titan makes in a home, by any name Titan gives them (Photos, Fotos)
-	const role = homeFolderRoleByName(path, homeRoot)
+	// The folders Titan makes in a home: in the account's own home the folders
+	// it says play those roles (so a Dokumente of the user's own beside Titan's
+	// Documents stays a plain folder), in another's by any name Titan gives them
+	const role =
+		homeRoot === ownHomePath ? homeFolderRole(path, homeRoot, ownHomeFolders) : homeFolderRoleByName(path, homeRoot)
 	if (role) {
 		const overlayIcon = HOME_FOLDER_ICONS[role]
 		return useAnimatedIcon ? (

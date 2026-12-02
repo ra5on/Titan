@@ -62,6 +62,7 @@ import {
 	isHomeFolderPath,
 	legacyHomeFolderNames,
 	localizeHomeFolder,
+	untranslatedHomeFolderRoles,
 } from './home-folder-names.ts'
 
 import type Umbreld from '../../index.ts'
@@ -407,16 +408,18 @@ export default class Files {
 		const homeRoot = homeRootForUser(userId)
 		// Only items right in the home can be home folders; anything else needs no store read
 		if (!items.some((item) => nodePath.posix.dirname(item.path) === homeRoot)) return items
-		const folders = await this.homeFolders(userId).catch((error) => {
+		const stored = await this.#umbreld.user.getAccountHomeFolders(userId).catch((error) => {
 			this.logger.error(`Failed to read the home folders of account '${userId}'`, error)
-			return homeFoldersOrLegacy(undefined)
+			return undefined
 		})
+		const folders = homeFoldersOrLegacy(stored)
 		if (!items.some((item) => isHomeFolderPath(item.path, homeRoot, folders))) return items
 		const language = await this.#umbreld.user.getAccountLanguage(userId).catch((error) => {
 			this.logger.error(`Failed to read the language of account '${userId}'`, error)
 			return undefined
 		})
-		return items.map((item) => localizeHomeFolder(item, homeRoot, language, folders))
+		const untranslated = untranslatedHomeFolderRoles(stored, language)
+		return items.map((item) => localizeHomeFolder(item, homeRoot, language, folders, untranslated))
 	}
 
 	// Create a member's home + trash directories with the default skeleton.

@@ -87,19 +87,34 @@ export function isHomeFolderPath(virtualPath: string, homeRoot: string, folders?
 	return homeFolderRoleForPath(virtualPath, homeRoot, folders) !== undefined
 }
 
+// The roles whose folder kept its English name although `language` names it
+// differently: on a German account, a Documents folder Titan kept because the
+// user already had a Dokumente of their own. Those read as they are named on
+// disk, so that no two folders in the home read the same. An account that has
+// no names stored yet (`stored` undefined) hasn't been moved over, so all of
+// its folders still read in its language.
+export function untranslatedHomeFolderRoles(stored: unknown, language: string | undefined): HomeFolderRole[] {
+	if (!isHomeFolders(stored)) return []
+	const folders = stored
+	const names = defaultHomeFolderNames(language)
+	return HOME_FOLDER_ROLES.filter(
+		(role) => folders[role] === legacyHomeFolderNames[role] && names[role] !== legacyHomeFolderNames[role],
+	)
+}
+
 // What to call the home folder at `virtualPath` in `language` ("de", "de-DE"),
-// or undefined when it isn't one or the language has no names of its own. A
-// folder already named in that language reads as it is; an English one on a
-// German account (one whose German name was taken by the user's own folder)
-// still reads in German.
+// or undefined when it isn't one, the language has no names of its own, or its
+// role is `untranslated` (see untranslatedHomeFolderRoles). A folder already
+// named in that language reads as it is.
 export function localizedHomeFolderName(
 	virtualPath: string,
 	homeRoot: string,
 	language: string | undefined,
 	folders?: HomeFolders,
+	untranslated: readonly HomeFolderRole[] = [],
 ) {
 	const role = homeFolderRoleForPath(virtualPath, homeRoot, folders)
-	if (!role) return undefined
+	if (!role || untranslated.includes(role)) return undefined
 	return HOME_FOLDER_NAMES_BY_LANGUAGE[baseLanguage(language)]?.[role]
 }
 
@@ -109,8 +124,9 @@ export function localizeHomeFolder<T extends {path: string; name: string}>(
 	homeRoot: string,
 	language: string | undefined,
 	folders?: HomeFolders,
+	untranslated?: readonly HomeFolderRole[],
 ): T {
-	const name = localizedHomeFolderName(item.path, homeRoot, language, folders)
+	const name = localizedHomeFolderName(item.path, homeRoot, language, folders, untranslated)
 	return name && name !== item.name ? {...item, name} : item
 }
 

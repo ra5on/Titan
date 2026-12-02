@@ -55,10 +55,18 @@ export function homeFolderRoleByName(path: string, homeRoot: string): HomeFolder
 	return HOME_FOLDER_ROLES.find((role) => HOME_FOLDER_NAMES_BY_ROLE[role].includes(name))
 }
 
-// The translation key for a path that is one of the home folders, else undefined
-export function homeFolderNameKey(path: string, homePath: string, homeFolders?: HomeFolders) {
+// The translation key for a path that is one of the home folders, else
+// undefined. A role in `untranslated` (user.get's untranslatedHomeFolders: a
+// folder that kept its English name beside the user's own German one) reads
+// as it is named on disk, so it has none.
+export function homeFolderNameKey(
+	path: string,
+	homePath: string,
+	homeFolders?: HomeFolders,
+	untranslated: readonly HomeFolderRole[] = [],
+) {
 	const role = homeFolderRole(path, homePath, homeFolders)
-	return role ? HOME_FOLDER_KEYS[role] : undefined
+	return role && !untranslated.includes(role) ? HOME_FOLDER_KEYS[role] : undefined
 }
 
 // The account's home folders as paths, in the order of the default favorites
@@ -72,9 +80,21 @@ export function homeFolderPaths(homePath: string, homeFolders: HomeFolders = LEG
 // translated is never translated twice.
 export function localizedFolderName(
 	path: string,
-	{homePath, homeFolders, t, fallback}: {homePath: string; homeFolders?: HomeFolders; t: TFunction; fallback?: string},
+	{
+		homePath,
+		homeFolders,
+		untranslated,
+		t,
+		fallback,
+	}: {
+		homePath: string
+		homeFolders?: HomeFolders
+		untranslated?: readonly HomeFolderRole[]
+		t: TFunction
+		fallback?: string
+	},
 ): string {
-	const key = homeFolderNameKey(path, homePath, homeFolders)
+	const key = homeFolderNameKey(path, homePath, homeFolders, untranslated)
 	if (key) return t(key)
 	return fallback ?? (path.split('/').filter(Boolean).pop() || path)
 }

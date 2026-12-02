@@ -20,7 +20,7 @@ import type {Context} from '../server/trpc/context.ts'
 import {privateProcedure, privateProcedureWithMembers, publicProcedure, router} from '../server/trpc/trpc.ts'
 import {accountAvatarUrl, serializeAccountAvatar} from './avatar-api.ts'
 import {OWNER_USER_ID} from './constants.ts'
-import {homeFoldersOrLegacy} from '../files/home-folder-names.ts'
+import {homeFoldersOrLegacy, untranslatedHomeFolderRoles} from '../files/home-folder-names.ts'
 import type {AccountLoginValidation} from './user.ts'
 import {isWallpaperId, resolveWallpaperAppearance} from './wallpapers.ts'
 
@@ -434,6 +434,8 @@ export default router({
 				homePath: `/Users/${accountId}`,
 				// The folder on disk for each home folder role (Dokumente, Fotos, …)
 				homeFolders: homeFoldersOrLegacy(member.homeFolders),
+				// Home folders that read as they are named on disk, not in the UI's language
+				untranslatedHomeFolders: untranslatedHomeFolderRoles(member.homeFolders, member.language),
 				sambaEnabled: Boolean(member.sambaPassword),
 				sambaUsername: ctx.umbreld.files.samba.getShareUsername(accountId),
 				wallpaper: resolveWallpaperAppearance(member.wallpaper),
@@ -443,13 +445,15 @@ export default router({
 		}
 
 		const user = await ctx.user.get()
+		const storedHomeFolders = await ctx.user.getAccountHomeFolders(OWNER_USER_ID)
 		return {
 			userId: accountId,
 			name: user.name,
 			...(user.avatarHash ? {avatarUrl: accountAvatarUrl(accountId, user.avatarHash)} : {}),
 			role: 'owner' as const,
 			homePath: '/Home',
-			homeFolders: await ctx.umbreld.files.homeFolders(OWNER_USER_ID),
+			homeFolders: homeFoldersOrLegacy(storedHomeFolders),
+			untranslatedHomeFolders: untranslatedHomeFolderRoles(storedHomeFolders, user.language ?? 'en'),
 			sambaEnabled: true,
 			sambaUsername: ctx.umbreld.files.samba.getShareUsername(accountId),
 			wallpaper: resolveWallpaperAppearance(user.wallpaper),

@@ -93,8 +93,18 @@ describe('home folder roles', () => {
 		)
 		// The user's own Documents beside Titan's Dokumente keeps its name
 		expect(localizedFolderName('/Home/Documents', {homePath: '/Home', homeFolders: germanFolders, t})).toBe('Documents')
-		// A German account whose Dokumente is the user's own keeps Titan's Documents, shown in German
+		// A German account whose Dokumente is the user's own keeps Titan's Documents. The server
+		// says it reads as named, so no two folders read Dokumente.
 		const conflict = {...germanFolders, documents: 'Documents'}
+		const untranslated = ['documents'] as const
+		expect(localizedFolderName('/Home/Documents', {homePath: '/Home', homeFolders: conflict, untranslated, t})).toBe(
+			'Documents',
+		)
+		expect(localizedFolderName('/Home/Fotos', {homePath: '/Home', homeFolders: conflict, untranslated, t})).toBe(
+			'Fotos',
+		)
+		expect(homeFolderNameKey('/Home/Documents', '/Home', conflict, untranslated)).toBeUndefined()
+		// A server that doesn't say translates every home folder
 		expect(localizedFolderName('/Home/Documents', {homePath: '/Home', homeFolders: conflict, t})).toBe('Dokumente')
 	})
 

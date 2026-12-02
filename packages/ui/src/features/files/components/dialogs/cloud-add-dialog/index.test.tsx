@@ -103,6 +103,7 @@ vi.mock('@/features/files/hooks/use-cloud', () => ({
 vi.mock('@/features/files/hooks/use-home-path', () => ({
 	useHomePath: () => '/Home',
 	useHomeFolders: () => undefined,
+	useUntranslatedHomeFolders: () => undefined,
 	useIsMember: () => false,
 }))
 vi.mock('@/features/files/hooks/use-member-shares', () => ({useMemberShares: () => ({sharedWithMe: undefined})}))

@@ -1,5 +1,5 @@
 import {HOME_PATH, TRASH_PATH} from '@/features/files/constants'
-import {LEGACY_HOME_FOLDERS, type HomeFolders} from '@/features/files/utils/localized-folder-name'
+import {LEGACY_HOME_FOLDERS, type HomeFolderRole, type HomeFolders} from '@/features/files/utils/localized-folder-name'
 import {trpcReact} from '@/trpc/trpc'
 
 // The current account's home root. The owner's is /Home, a member's is
@@ -16,6 +16,16 @@ export function useHomePath(): string {
 export function useHomeFolders(): HomeFolders {
 	const {data} = trpcReact.user.get.useQuery()
 	return data?.homeFolders ?? LEGACY_HOME_FOLDERS
+}
+
+const NONE: readonly HomeFolderRole[] = []
+
+// The current account's home folders that read as they are named on disk: one
+// that kept its English name beside the user's own German folder. A server
+// that doesn't say has none.
+export function useUntranslatedHomeFolders(): readonly HomeFolderRole[] {
+	const {data} = trpcReact.user.get.useQuery()
+	return data?.untranslatedHomeFolders ?? NONE
 }
 
 // The current account's trash root (a sibling of their home).

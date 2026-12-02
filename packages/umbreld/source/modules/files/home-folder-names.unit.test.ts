@@ -13,6 +13,7 @@ import {
 	localizeHomeFolder,
 	localizedHomeFolderName,
 	rewriteVirtualPath,
+	untranslatedHomeFolderRoles,
 } from './home-folder-names.ts'
 
 const german = {downloads: 'Downloads', documents: 'Dokumente', photos: 'Fotos', videos: 'Videos'}
@@ -98,6 +99,20 @@ describe('localized home folder names', () => {
 		expect(localizedHomeFolderName('/Home/Taxes/Documents', '/Home', 'de')).toBeUndefined()
 		// The user's own Documents beside Titan's Dokumente
 		expect(localizedHomeFolderName('/Home/Documents', '/Home', 'de', german)).toBeUndefined()
+	})
+
+	test("leave a folder that kept its English name beside the user's own German one as it is", () => {
+		const conflict = {...german, documents: 'Documents'}
+		expect(untranslatedHomeFolderRoles(conflict, 'de')).toStrictEqual(['documents'])
+		expect(untranslatedHomeFolderRoles(german, 'de')).toStrictEqual([])
+		expect(untranslatedHomeFolderRoles(legacyHomeFolderNames, 'en')).toStrictEqual([])
+		// An account not moved over yet still reads in its language
+		expect(untranslatedHomeFolderRoles(undefined, 'de')).toStrictEqual([])
+		const untranslated = untranslatedHomeFolderRoles(conflict, 'de')
+		expect(localizedHomeFolderName('/Home/Documents', '/Home', 'de', conflict, untranslated)).toBeUndefined()
+		expect(localizedHomeFolderName('/Home/Fotos', '/Home', 'de', conflict, untranslated)).toBe('Fotos')
+		const documents = {name: 'Documents', path: '/Home/Documents'}
+		expect(localizeHomeFolder(documents, '/Home', 'de', conflict, untranslated)).toBe(documents)
 	})
 
 	test('rename only the item handed to clients, never its path', () => {
