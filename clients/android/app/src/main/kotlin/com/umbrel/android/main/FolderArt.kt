@@ -19,11 +19,17 @@ internal object FolderArt {
 	val insertBack: Path by lazy { path(INSERT_BACK) }
 	val insertFront: Path by lazy { path(INSERT_FRONT) }
 
+	// The default folders by name, in English and as Titan names them on disk for a German
+	// account (Dokumente, Fotos)
 	val glyphs: Map<String, Glyph> by lazy {
+		val documents = Glyph(26f, 30f, path(DOCUMENTS_GLYPH))
+		val photos = Glyph(30f, 30f, path(PHOTOS_GLYPH))
 		mapOf(
 			"Downloads" to Glyph(29f, 29f, path(DOWNLOADS_GLYPH)),
-			"Documents" to Glyph(26f, 30f, path(DOCUMENTS_GLYPH)),
-			"Photos" to Glyph(30f, 30f, path(PHOTOS_GLYPH)),
+			"Documents" to documents,
+			"Dokumente" to documents,
+			"Photos" to photos,
+			"Fotos" to photos,
 			"Videos" to Glyph(32f, 28f, path(VIDEOS_GLYPH)),
 		)
 	}
