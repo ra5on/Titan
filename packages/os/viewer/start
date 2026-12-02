@@ -5,7 +5,10 @@ mkdir -m 700 "$HOME"
 Xvfb :0 -screen 0 1440x900x24 -nolisten tcp -ac &
 socat TCP4-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/session/app.sock &
 for attempt in $(seq 1 100); do [ ! -S /tmp/.X11-unix/X0 ] || break; sleep 0.1; done
-x11vnc -display :0 -localhost -forever -shared -nopw -noxdamage -rfbport 5900 -quiet &
+# x11vnc sets and watches the CLIPBOARD selection by default, which is what Chromium copies to and pastes
+# from. -noprimary stops it from also sending PRIMARY, so merely selecting text in the app doesn't replace
+# the clipboard of the computer in front of it.
+x11vnc -display :0 -localhost -forever -shared -nopw -noxdamage -noprimary -rfbport 5900 -quiet &
 for attempt in $(seq 1 150); do
     if socat -T1 -u OPEN:/dev/null TCP4:127.0.0.1:5900 2>/dev/null; then break; fi
     sleep 0.1

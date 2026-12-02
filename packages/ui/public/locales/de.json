@@ -277,6 +277,8 @@
   "app-updates.updates-available-count_one": "{{count}} Aktualisierung verfügbar",
   "app-updates.updates-available-count_other": "{{count}} Aktualisierungen verfügbar",
   "app-updates.updating": "Wird aktualisiert…",
+  "app-viewer.click-to-copy": "Zum Kopieren klicken",
+  "app-viewer.copied": "In die Zwischenablage kopiert",
   "app.install": "Installieren",
   "app.installed": "Installiert",
   "app.installing": "Wird installiert",
