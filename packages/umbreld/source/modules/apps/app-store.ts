@@ -1,3 +1,4 @@
+import fse from 'fs-extra'
 import pRetry from 'p-retry'
 
 import {OFFICIAL_APP_STORE_REPO, TITAN_CATALOG_REPO, UMBREL_APP_STORE_REPO} from '../../constants.ts'
@@ -6,6 +7,7 @@ import type Umbreld from '../../index.ts'
 import runEvery from '../utilities/run-every.ts'
 import AppRepository from './app-repository.ts'
 import {isManifestVersionCompatible} from './manifest-compatibility.ts'
+import {filterTitanCatalogApps, readComposeImagePinningProblem} from './titan-catalog-policy.ts'
 
 type RepositoryRegistry = Awaited<ReturnType<AppRepository['readRegistry']>>
 type RegistryApp = RepositoryRegistry['apps'][number]
@@ -84,6 +86,8 @@ export default class AppStore {
 	updateInterval = '5m'
 	defaultAppStoreRepo: string
 	attemptedInitialAppStoreUpdate = false
+	// Titan catalog apps already logged as dropped, so each reason is only logged once
+	#droppedTitanApps = new Set<string>()
 
 	constructor(umbreld: Umbreld, {defaultAppStoreRepo}: {defaultAppStoreRepo: string}) {
 		this.#umbreld = umbreld
@@ -177,10 +181,36 @@ export default class AppStore {
 				return null
 			}),
 		)
-		const registry = await Promise.all(registryPromises)
-
 		// Remove failed reads and fix type definition to not be maybe null
-		return registry.filter(Boolean) as Array<Awaited<ReturnType<typeof AppRepository.prototype.readRegistry>>>
+		const registry = (await Promise.all(registryPromises)).filter(Boolean) as RepositoryRegistry[]
+
+		const titan = registry.find(({url}) => url === TITAN_CATALOG_REPO)
+		const titanPath = repositories.find(({url}) => url === TITAN_CATALOG_REPO)?.path
+		if (titan && titanPath) {
+			const official = repositories.find(({url}) => url === OFFICIAL_APP_STORE_REPO)
+			// A missing clone reads as an empty catalog, which would hide that an app replaces an official one
+			const officialKnown =
+				!official ||
+				(registry.some(({url}) => url === OFFICIAL_APP_STORE_REPO) && (await fse.pathExists(official.path)))
+			titan.apps = await filterTitanCatalogApps(titan.apps, {
+				otherCatalogIds: new Set(
+					registry
+						.filter(({url}) => url === UMBREL_APP_STORE_REPO || url === OFFICIAL_APP_STORE_REPO)
+						.flatMap(({apps}) => apps.map(({id}) => id)),
+				),
+				otherCatalogsKnown: officialKnown,
+				// The template installs and updates copy, at the path getAppTemplateFilePath gives
+				readProblem: (appId) => readComposeImagePinningProblem(`${titanPath}/${appId}`),
+				onDrop: (appId, reason) => {
+					const key = `${appId}\0${reason}`
+					if (this.#droppedTitanApps.has(key)) return
+					this.#droppedTitanApps.add(key)
+					this.logger.error(`Ignoring ${appId} from the Titan catalog: it ${reason}`)
+				},
+			})
+		}
+
+		return registry
 	}
 
 	// Public app-store data shared with both owner and member dashboards. Keep

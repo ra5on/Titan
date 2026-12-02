@@ -11,6 +11,10 @@ import {readManifestInDirectory} from './app.ts'
 import AppStore, {sanitizeRegistry} from './app-store.ts'
 import {apps as appsRouter} from './routes.ts'
 
+const PINNED_IMAGE = `ghcr.io/ra5on/example:1.0@sha256:${'ab'.repeat(32)}`
+const compose = (image: string) =>
+	`services:\n  app_proxy:\n    environment:\n      APP_HOST: example_web_1\n  web:\n    image: ${image}\n`
+
 test('public registry excludes repository locations and undeclared manifest fields', () => {
 	const registry = [
 		{
@@ -155,12 +159,13 @@ test('includes official apps once in the Titan storefront and resolves their ins
 			)
 		}
 
-		// Titan's own catalog takes the place of an official app with the same ID
+		// Titan's own catalog takes the place of an official app with the same ID it's allowed to replace
 		await mkdir(join(titan.path, 'murmur'), {recursive: true})
 		await writeFile(
 			join(titan.path, 'murmur/umbrel-app.yml'),
 			manifest.replace(/^id: freshrss$/m, 'id: murmur').replace(/^version: .*$/m, 'version: "0.15.4-de"'),
 		)
+		await writeFile(join(titan.path, 'murmur/docker-compose.yml'), compose(PINNED_IMAGE))
 
 		const [catalog, ...remaining] = await store.publicRegistry()
 		expect(remaining).toEqual([])
@@ -176,6 +181,77 @@ test('includes official apps once in the Titan storefront and resolves their ins
 			join(official.path, 'official-example'),
 		)
 		await expect(store.getAppTemplateFilePath('freshrss')).resolves.toBe(join(bundled.path, 'freshrss'))
+	} finally {
+		await rm(dataDirectory, {force: true, recursive: true})
+	}
+})
+
+test("Titan's catalog only replaces allowed official apps, and only with images pinned by digest", async () => {
+	const dataDirectory = await mkdtemp(join(tmpdir(), 'titan-catalog-policy-'))
+	try {
+		const logger = {log: vi.fn(), error: vi.fn()}
+		const server = {
+			dataDirectory,
+			version: '2.1.0-beta.2',
+			store: {get: async () => [UMBREL_APP_STORE_REPO]},
+			logger: {createChildLogger: () => logger},
+		} as unknown as Umbreld
+		const store = new AppStore(server, {defaultAppStoreRepo: UMBREL_APP_STORE_REPO})
+		const [titan, bundled, official] = await store.getRepositories()
+		const manifest = await readFile(join(bundled.path, 'freshrss/umbrel-app.yml'), 'utf8')
+		const writeApp = async (repository: string, id: string, version: string, image?: string) => {
+			await mkdir(join(repository, id), {recursive: true})
+			await writeFile(
+				join(repository, id, 'umbrel-app.yml'),
+				manifest.replace(/^id: freshrss$/m, `id: ${id}`).replace(/^version: .*$/m, `version: "${version}"`),
+			)
+			if (image) await writeFile(join(repository, id, 'docker-compose.yml'), compose(image))
+		}
+		const version = async (id: string) => (await store.publicRegistry())[0].apps.find((app) => app.id === id)?.version
+
+		await writeApp(titan.path, 'murmur', 'titan', PINNED_IMAGE)
+		await writeApp(titan.path, 'official-example', 'titan', PINNED_IMAGE)
+		await writeApp(titan.path, 'freshrss', 'titan', PINNED_IMAGE)
+		await writeApp(titan.path, 'titan-example', 'titan', PINNED_IMAGE)
+		await writeApp(titan.path, 'titan-unpinned', 'titan', 'ghcr.io/ra5on/example:1.0')
+
+		// Until the official catalog has been read, only the allowed replacements are known to be safe
+		expect((await store.publicRegistry())[0].apps.map(({id}) => id)).toEqual(['freshrss', 'murmur'])
+		expect(await version('freshrss')).not.toBe('titan')
+
+		await writeApp(official.path, 'murmur', 'official', PINNED_IMAGE)
+		await writeApp(official.path, 'official-example', 'official', PINNED_IMAGE)
+
+		const {apps} = (await store.publicRegistry())[0]
+		expect(apps.map(({id, version}) => [id, version])).toEqual([
+			['freshrss', '1.28.1'],
+			['murmur', 'titan'],
+			['official-example', 'official'],
+			['titan-example', 'titan'],
+		])
+		// The allowed replacement installs from Titan's catalog
+		await expect(store.getAppTemplateFilePath('murmur')).resolves.toBe(join(titan.path, 'murmur'))
+		// Replacements that aren't allowed are dropped, so the official and bundled templates install
+		await expect(store.getAppTemplateFilePath('official-example')).resolves.toBe(
+			join(official.path, 'official-example'),
+		)
+		await expect(store.getAppTemplateFilePath('freshrss')).resolves.toBe(join(bundled.path, 'freshrss'))
+		// A new app only Titan's catalog has is fine
+		await expect(store.getAppTemplateFilePath('titan-example')).resolves.toBe(join(titan.path, 'titan-example'))
+		// An image that isn't pinned by digest can never be installed
+		await expect(store.getAppTemplateFilePath('titan-unpinned')).rejects.toThrow('not found in any repository')
+		expect(logger.error).toHaveBeenCalledWith(
+			"Ignoring titan-unpinned from the Titan catalog: it runs an image that isn't pinned by digest in web",
+		)
+		expect(logger.error).toHaveBeenCalledWith(
+			'Ignoring official-example from the Titan catalog: it replaces an official app without being allowed to',
+		)
+
+		// Even an allowed replacement falls back to the official app when its images aren't pinned
+		await writeFile(join(titan.path, 'murmur/docker-compose.yml'), compose('ghcr.io/ra5on/murmur:latest'))
+		expect(await version('murmur')).toBe('official')
+		await expect(store.getAppTemplateFilePath('murmur')).resolves.toBe(join(official.path, 'murmur'))
+		expect((await store.resolvedApps(['murmur'])).get('murmur')?.repository.url).toBe(OFFICIAL_APP_STORE_REPO)
 	} finally {
 		await rm(dataDirectory, {force: true, recursive: true})
 	}
