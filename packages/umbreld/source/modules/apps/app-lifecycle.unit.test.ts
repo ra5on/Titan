@@ -10,6 +10,7 @@ import type Umbreld from '../../index.ts'
 import App from './app.ts'
 import ImageCleanup from './image-cleanup.ts'
 import appScript from './legacy-compat/app-script.ts'
+import {legacyHomeFolderNames} from '../files/home-folder-names.ts'
 
 vi.mock('./legacy-compat/app-script.ts', () => ({
 	default: vi.fn(async () => ({stdout: ''})),
@@ -82,6 +83,7 @@ async function createApp({
 			...apps,
 		},
 		files: {
+			homeFolders: vi.fn(async () => ({...legacyHomeFolderNames})),
 			removeReferencesWithin: vi.fn(async () => {}),
 			virtualToSystemPath: vi.fn(async (virtualPath: string) => path.join(dataDirectory, virtualPath)),
 			normalizeVirtualPath: vi.fn((virtualPath: string) => virtualPath),

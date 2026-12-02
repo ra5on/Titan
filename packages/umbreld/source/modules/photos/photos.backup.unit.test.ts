@@ -58,7 +58,7 @@ describe('Photos backup storage', () => {
 		expect(source).toMatchObject({id: SOURCE_ID, accountId: '0', name: 'Pixel 9', directoryName: 'Pixel 9'})
 		expect(source.createdAt).toBeTypeOf('number')
 		expect(await umbreld.store.get('photos.backupSources')).toEqual([source])
-		expect(umbreld.photos.backupSourceVirtualDirectory(source)).toBe('/Home/Photos/Pixel 9')
+		expect(await umbreld.photos.backupSourceVirtualDirectory(source)).toBe('/Home/Photos/Pixel 9')
 		await expect(fse.pathExists(`${dataDirectory}/home/Photos/Pixel 9`)).resolves.toBe(true)
 		expect(umbreld.files.fileIndex.photosUpsertBackupSource).toHaveBeenCalledWith(
 			'0',
@@ -228,7 +228,9 @@ describe('Photos backup storage', () => {
 		})
 		expect(retry).toEqual(original)
 
-		await fse.remove(umbreld.files.virtualToSystemPathUnsafe(umbreld.photos.backupSourceVirtualDirectory(original)))
+		await fse.remove(
+			umbreld.files.virtualToSystemPathUnsafe(await umbreld.photos.backupSourceVirtualDirectory(original)),
+		)
 		const restarted = new Umbreld({dataDirectory, port: 0, logLevel: 'silent'})
 		vi.spyOn(restarted.files.fileIndex, 'photosUpsertBackupSource').mockResolvedValue(true)
 		await expect(
@@ -236,7 +238,7 @@ describe('Photos backup storage', () => {
 		).resolves.toEqual(original)
 		await expect(
 			fse.pathExists(
-				restarted.files.virtualToSystemPathUnsafe(restarted.photos.backupSourceVirtualDirectory(original)),
+				restarted.files.virtualToSystemPathUnsafe(await restarted.photos.backupSourceVirtualDirectory(original)),
 			),
 		).resolves.toBe(true)
 	})
@@ -341,9 +343,9 @@ describe('Photos backup storage', () => {
 		})
 
 		expect(member).toMatchObject({id: SOURCE_ID, accountId: 'Alice', name: 'Alice phone'})
-		expect(umbreld.photos.backupSourceVirtualDirectory(member)).toBe('/Users/Alice/Photos/Alice phone')
-		expect(umbreld.photos.backupSourceVirtualDirectory(member)).not.toBe(
-			umbreld.photos.backupSourceVirtualDirectory(owner),
+		expect(await umbreld.photos.backupSourceVirtualDirectory(member)).toBe('/Users/Alice/Photos/Alice phone')
+		expect(await umbreld.photos.backupSourceVirtualDirectory(member)).not.toBe(
+			await umbreld.photos.backupSourceVirtualDirectory(owner),
 		)
 	})
 
@@ -374,7 +376,9 @@ describe('Photos backup storage', () => {
 		expect(source.name).toBe(suggestedName)
 		expect(Buffer.byteLength(source.directoryName)).toBeLessThanOrEqual(240)
 		await expect(
-			fse.pathExists(umbreld.files.virtualToSystemPathUnsafe(umbreld.photos.backupSourceVirtualDirectory(source))),
+			fse.pathExists(
+				umbreld.files.virtualToSystemPathUnsafe(await umbreld.photos.backupSourceVirtualDirectory(source)),
+			),
 		).resolves.toBe(true)
 	})
 
@@ -461,7 +465,7 @@ describe('Photos backup storage', () => {
 			suggestedName: 'Owner phone',
 		})
 		const resourceKey = 'c'.repeat(64)
-		const baseVirtualPath = umbreld.photos.backupResourceVirtualPath(source, resourceKey, 'heic')
+		const baseVirtualPath = await umbreld.photos.backupResourceVirtualPath(source, resourceKey, 'heic')
 		const keepBothVirtualPath = baseVirtualPath.replace('.heic', ' (1).heic')
 		const keepBothSystemPath = umbreld.files.virtualToSystemPathUnsafe(keepBothVirtualPath)
 		await fse.outputFile(umbreld.files.virtualToSystemPathUnsafe(baseVirtualPath), 'user edit')
@@ -520,7 +524,7 @@ describe('Photos backup storage', () => {
 		})
 		const resourceKey = 'd'.repeat(64)
 		const contents = 'unsupported sidecar bytes'
-		const virtualPath = umbreld.photos.backupResourceVirtualPath(source, resourceKey, 'aae')
+		const virtualPath = await umbreld.photos.backupResourceVirtualPath(source, resourceKey, 'aae')
 		await fse.outputFile(umbreld.files.virtualToSystemPathUnsafe(virtualPath), contents)
 		vi.spyOn(umbreld.files.fileIndex, 'photosConfirmedBackupResources').mockResolvedValue([
 			{resourceKey, contentHash: blake3(contents)},
@@ -815,11 +819,11 @@ describe('Photos backup storage', () => {
 			suggestedName: 'Alice phone',
 		})
 		const ownerMedia = nodePath.join(
-			umbreld.files.virtualToSystemPathUnsafe(umbreld.photos.backupSourceVirtualDirectory(owner)),
+			umbreld.files.virtualToSystemPathUnsafe(await umbreld.photos.backupSourceVirtualDirectory(owner)),
 			'photo.jpg',
 		)
 		const memberMedia = nodePath.join(
-			umbreld.files.virtualToSystemPathUnsafe(umbreld.photos.backupSourceVirtualDirectory(member)),
+			umbreld.files.virtualToSystemPathUnsafe(await umbreld.photos.backupSourceVirtualDirectory(member)),
 			'photo.jpg',
 		)
 		await fse.writeFile(ownerMedia, 'owner')
@@ -997,9 +1001,9 @@ describe('Photos backup storage', () => {
 	})
 
 	test('rejects path-like identities before deriving storage paths', async () => {
-		expect(() => umbreld.photos.backupSourceVirtualDirectory({accountId: '0', directoryName: '../Documents'})).toThrow(
-			'Invalid photo backup directory name',
-		)
+		await expect(
+			umbreld.photos.backupSourceVirtualDirectory({accountId: '0', directoryName: '../Documents'}),
+		).rejects.toThrow('Invalid photo backup directory name')
 		await expect(
 			umbreld.photos.registerBackupSource({accountId: '../Alice', sourceId: SOURCE_ID, suggestedName: 'Phone'}),
 		).rejects.toThrow('Invalid Photos account id')

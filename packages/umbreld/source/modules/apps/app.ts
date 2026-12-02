@@ -51,6 +51,7 @@ import {
 import appScript from './legacy-compat/app-script.ts'
 import {readAppGatewayConfig} from '../app-gateway/app-gateway.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
+import {HOME_FOLDER_ROLES, type HomeFolders, legacyHomeFolderNames} from '../files/home-folder-names.ts'
 
 async function readYaml(path: string) {
 	return yaml.load(await fse.readFile(path, 'utf8'))
@@ -332,8 +333,25 @@ export function normalizeAppStorageSourcePath(path: string) {
 	return normalizedPath
 }
 
-function migrateLegacyStorageSource(source: string) {
-	return source.replace('/data/storage/downloads', '/home/Downloads').replace('/data/storage', '/home')
+// A bind source in an app's Compose file, moved to where it is now: the
+// pre-1.0 storage folders into the owner's home, and the home folders apps
+// know by their English names (home/Documents, home/Photos) to the owner's
+// folder for that role (home/Dokumente on a German owner). `dataDirectory`
+// matches a source whose ${UMBREL_ROOT} is already expanded.
+export function migrateLegacyStorageSource(source: string, homeFolders: HomeFolders, dataDirectory?: string) {
+	source = source.replace('/data/storage/downloads', '/home/Downloads').replace('/data/storage', '/home')
+	const roots = ['${UMBREL_ROOT}', '$UMBREL_ROOT', ...(dataDirectory ? [dataDirectory.replace(/\/+$/, '')] : [])]
+	for (const root of roots) {
+		const home = `${root}/home/`
+		if (!source.startsWith(home)) continue
+		const rest = source.slice(home.length)
+		const separator = rest.indexOf('/')
+		const name = separator === -1 ? rest : rest.slice(0, separator)
+		const role = HOME_FOLDER_ROLES.find((role) => legacyHomeFolderNames[role] === name)
+		if (!role) return source
+		return `${home}${homeFolders[role]}${separator === -1 ? '' : rest.slice(separator)}`
+	}
+	return source
 }
 
 function isDownloadsPath(path: string) {
@@ -381,6 +399,8 @@ export function getFolderAccessSlots(
 	compose: Compose,
 	selections: AppFolderAccessSelection[],
 	manifest: AppManifest,
+	// The owner's home folders (umbreld.files.homeFolders()), which apps' home binds map to
+	homeFolders: HomeFolders,
 ): AppFolderAccessSlot[] {
 	const serviceNames = getConfigurableServiceNames(compose)
 	const composeMounts = getComposeMounts(compose)
@@ -399,6 +419,8 @@ export function getFolderAccessSlots(
 	const composeSourceToVirtualPath = (source: string) => {
 		const expandedSource = migrateLegacyStorageSource(
 			source.replace(/^\$\{UMBREL_ROOT\}/, umbreld.dataDirectory).replace(/^\$UMBREL_ROOT/, umbreld.dataDirectory),
+			homeFolders,
+			umbreld.dataDirectory,
 		)
 		try {
 			return normalizeAppStorageSourcePath(umbreld.files.systemToVirtualPath(expandedSource))
@@ -1321,6 +1343,7 @@ export default class App {
 			'x-umbrel-gpu-patches'?: Record<string, AppliedGpuAcceleration>
 		}
 		const compose = (await this.readCompose()) as ComposeWithGpuPatch
+		const homeFolders = await this.#umbreld.files.homeFolders(OWNER_USER_ID)
 		const previousGpuPatches = compose['x-umbrel-gpu-patches'] ?? {}
 		const gpuPatches: Record<string, AppliedGpuAcceleration> = {}
 		for (const serviceName of Object.keys(compose.services!)) {
@@ -1344,7 +1367,7 @@ export default class App {
 			// We need to do this here to handle any future app updates.
 			compose.services![serviceName].volumes = compose.services![serviceName].volumes?.map((volume) => {
 				const migratedVolume = mapServiceVolumeSource(volume, (source) => {
-					const migratedSource = migrateLegacyStorageSource(source)
+					const migratedSource = migrateLegacyStorageSource(source, homeFolders)
 
 					// App definitions keep using the stable, backwards-compatible
 					// APP_DATA_DIR/data path. On supported umbrelOS versions we patch
@@ -1530,7 +1553,15 @@ export default class App {
 	) {
 		// Slot definitions come from the manifest and recognized packaged mounts;
 		// saved selections are validated against those current definitions below.
-		const slotsById = new Map(getFolderAccessSlots(this.#umbreld, compose, [], manifest).map((slot) => [slot.id, slot]))
+		const slotsById = new Map(
+			getFolderAccessSlots(
+				this.#umbreld,
+				compose,
+				[],
+				manifest,
+				await this.#umbreld.files.homeFolders(OWNER_USER_ID),
+			).map((slot) => [slot.id, slot]),
+		)
 		const seenIds = new Set<string>()
 		const resolvedFolderAccess: ResolvedFolderAccess[] = []
 
@@ -1614,7 +1645,13 @@ export default class App {
 			this.readManifest(),
 			this.getDataRootLocation(),
 		])
-		const folderAccessSlots = getFolderAccessSlots(this.#umbreld, compose, folderAccess, manifest)
+		const folderAccessSlots = getFolderAccessSlots(
+			this.#umbreld,
+			compose,
+			folderAccess,
+			manifest,
+			await this.#umbreld.files.homeFolders(OWNER_USER_ID),
+		)
 		const occupiedTargets = getComposeMounts(compose).map(({serviceName, target}) => ({
 			serviceName,
 			targetPath: target,
@@ -1693,7 +1730,13 @@ export default class App {
 		folderAccess: AppFolderAccessSelection[],
 		manifest: AppManifest,
 	) {
-		const folderAccessSlots = getFolderAccessSlots(this.#umbreld, compose, folderAccess, manifest)
+		const folderAccessSlots = getFolderAccessSlots(
+			this.#umbreld,
+			compose,
+			folderAccess,
+			manifest,
+			await this.#umbreld.files.homeFolders(OWNER_USER_ID),
+		)
 		const resolvedFolderAccess = await this.#resolveFolderAccess(folderAccess, compose, manifest, {
 			strict: false,
 			stat: false,
@@ -1746,9 +1789,10 @@ export default class App {
 		folderAccess: AppFolderAccessSelection[],
 		compose: Compose,
 		manifest: AppManifest,
+		homeFolders: HomeFolders,
 	) {
 		const paths = new Set<string>()
-		for (const folder of getFolderAccessSlots(this.#umbreld, compose, folderAccess, manifest)) {
+		for (const folder of getFolderAccessSlots(this.#umbreld, compose, folderAccess, manifest, homeFolders)) {
 			const sourcePath = folder.sourcePath ?? folder.defaultSourcePath
 			if (sourcePath) paths.add(sourcePath)
 		}
@@ -2187,6 +2231,7 @@ export default class App {
 							folderAccess ?? previousFolderAccess,
 							compose,
 							manifest,
+							await this.#umbreld.files.homeFolders(OWNER_USER_ID),
 						)
 					: []),
 				...dependencyDataRootPaths,
@@ -2392,7 +2437,16 @@ export default class App {
 		const dependencyDataRootPaths = await this.#umbreld.apps.getDataRootPathsForApps(Object.values(dependencies))
 		const releaseStorageOperation = this.#umbreld.apps.beginStorageOperation(
 			this.id,
-			[...this.#getFolderAccessOperationPaths([], folderAccess, compose, manifest), ...dependencyDataRootPaths],
+			[
+				...this.#getFolderAccessOperationPaths(
+					[],
+					folderAccess,
+					compose,
+					manifest,
+					await this.#umbreld.files.homeFolders(OWNER_USER_ID),
+				),
+				...dependencyDataRootPaths,
+			],
 			{protectAsDataRoot: false},
 		)
 		try {

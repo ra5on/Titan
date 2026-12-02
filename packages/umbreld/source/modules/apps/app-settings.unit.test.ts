@@ -10,6 +10,7 @@ import type Umbreld from '../../index.ts'
 import App, {normalizeAppMountTargetPath, normalizeAppStorageSourcePath} from './app.ts'
 import ImageCleanup from './image-cleanup.ts'
 import type {AppManifest} from './schema.ts'
+import {legacyHomeFolderNames} from '../files/home-folder-names.ts'
 
 const temporaryDirectories: string[] = []
 
@@ -34,6 +35,7 @@ async function createApp() {
 			setFolderAccessSourcePaths: vi.fn(),
 		},
 		files: {
+			homeFolders: vi.fn(async () => ({...legacyHomeFolderNames})),
 			virtualToSystemPath: vi.fn(async (virtualPath: string) => path.join(dataDirectory, virtualPath)),
 			virtualToSystemPathUnsafe: vi.fn((virtualPath: string) => path.join(dataDirectory, virtualPath)),
 		},
@@ -67,6 +69,7 @@ describe('app settings', () => {
 		await fse.ensureDir(source)
 		Object.assign(umbreld, {
 			files: {
+				homeFolders: async () => ({...legacyHomeFolderNames}),
 				virtualToSystemPath: async (virtualPath: string) => path.join(umbreld.dataDirectory, virtualPath),
 				virtualToSystemPathUnsafe: (virtualPath: string) => path.join(umbreld.dataDirectory, virtualPath),
 			},

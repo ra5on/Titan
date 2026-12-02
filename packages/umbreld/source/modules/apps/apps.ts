@@ -929,11 +929,16 @@ export default class Apps {
 	async getInstallReview(appId: string) {
 		const {appTemplatePath, manifest} = await this.#readCompatibleAppTemplate(appId)
 		const compose = await readComposeInDirectory(appTemplatePath)
-		const requiredFolders = getFolderAccessSlots(this.#umbreld, compose, [], manifest).flatMap(
-			({id, name, note, defaultSourcePath, mounts}) =>
-				defaultSourcePath
-					? [{id, name, note: note ?? null, defaultSourcePath, readOnly: mounts.every((mount) => mount.readOnly)}]
-					: [],
+		const requiredFolders = getFolderAccessSlots(
+			this.#umbreld,
+			compose,
+			[],
+			manifest,
+			await this.#umbreld.files.homeFolders(OWNER_USER_ID),
+		).flatMap(({id, name, note, defaultSourcePath, mounts}) =>
+			defaultSourcePath
+				? [{id, name, note: note ?? null, defaultSourcePath, readOnly: mounts.every((mount) => mount.readOnly)}]
+				: [],
 		)
 
 		return {

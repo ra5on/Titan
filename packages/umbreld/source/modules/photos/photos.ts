@@ -11,7 +11,6 @@ import isValidFilename from 'valid-filename'
 import type Umbreld from '../../index.ts'
 import type {Principal} from '../auth/auth.ts'
 import {Blake3Hasher} from '../files/blake3.ts'
-import {OWNER_USER_ID} from '../user/constants.ts'
 
 import MapTiles, {TITAN_MAP_URL, umbrelPlanet} from './map-tiles.ts'
 import type {PeopleChange} from './people.ts'
@@ -578,7 +577,7 @@ export default class Photos {
 			// against the durable resource relation.
 			const contentHash = resource[0]!.contentHash
 			const paths = new Set([
-				this.backupResourceVirtualPath(source, descriptor.resourceKey, descriptor.fileExtension),
+				await this.backupResourceVirtualPath(source, descriptor.resourceKey, descriptor.fileExtension),
 				...locations.map(({path}) => path),
 			])
 			for (const path of paths) {
@@ -623,14 +622,15 @@ export default class Photos {
 		})
 	}
 
-	backupSourceVirtualDirectory(source: Pick<PhotoBackupSource, 'accountId' | 'directoryName'>) {
+	// Backups land in the account's Photos folder (Fotos on a German account)
+	async backupSourceVirtualDirectory(source: Pick<PhotoBackupSource, 'accountId' | 'directoryName'>) {
 		const accountId = validateAccountId(source.accountId)
 		const directoryName = validateBackupDirectoryName(source.directoryName)
-		const root = accountId === OWNER_USER_ID ? '/Home/Photos' : `/Users/${accountId}/Photos`
+		const root = await this.#umbreld.files.homeFolderPath(accountId, 'photos')
 		return nodePath.posix.join(root, directoryName)
 	}
 
-	backupResourceVirtualPath(
+	async backupResourceVirtualPath(
 		source: Pick<PhotoBackupSource, 'accountId' | 'directoryName'>,
 		resourceKey: string,
 		fileExtension: string,
@@ -641,14 +641,14 @@ export default class Photos {
 			throw new Error('Invalid photo backup resource')
 		}
 		return nodePath.posix.join(
-			this.backupSourceVirtualDirectory(source),
+			await this.backupSourceVirtualDirectory(source),
 			resourceKey.slice(0, 2),
 			`${resourceKey}.${fileExtension}`,
 		)
 	}
 
 	async prepareBackupResourcePath(source: PhotoBackupSource, resourceKey: string, fileExtension: string) {
-		const virtualPath = this.backupResourceVirtualPath(source, resourceKey, fileExtension)
+		const virtualPath = await this.backupResourceVirtualPath(source, resourceKey, fileExtension)
 		const shardVirtualPath = nodePath.posix.dirname(virtualPath)
 		const shardSystemPath = await this.#umbreld.files.virtualToSystemPath(shardVirtualPath, source.accountId)
 		await this.#withBackupShardLock(shardSystemPath, async () => {
@@ -764,7 +764,7 @@ export default class Photos {
 
 	async #migrateLegacyBackupSource(source: PhotoBackupSource) {
 		const legacyDirectory = nodePath.join(this.#accountMediaDirectory(source.accountId), source.id)
-		const targetVirtualDirectory = this.backupSourceVirtualDirectory(source)
+		const targetVirtualDirectory = await this.backupSourceVirtualDirectory(source)
 		const targetSystemDirectory = await this.#umbreld.files.virtualToSystemPath(
 			targetVirtualDirectory,
 			source.accountId,
@@ -948,7 +948,7 @@ export default class Photos {
 	}
 
 	async #ensureBackupSourceDirectory(source: PhotoBackupSource) {
-		const virtualPath = this.backupSourceVirtualDirectory(source)
+		const virtualPath = await this.backupSourceVirtualDirectory(source)
 		const parentVirtualPath = nodePath.posix.dirname(virtualPath)
 		await this.#umbreld.files.createDirectory(parentVirtualPath, source.accountId)
 		const parentSystemPath = await this.#umbreld.files.virtualToSystemPath(parentVirtualPath, source.accountId)
@@ -974,7 +974,7 @@ export default class Photos {
 				.map((source) => source.directoryName)
 				.filter(Boolean),
 		)
-		const root = accountId === OWNER_USER_ID ? '/Home/Photos' : `/Users/${accountId}/Photos`
+		const root = await this.#umbreld.files.homeFolderPath(accountId, 'photos')
 		for (let index = 1; index <= 1000; index++) {
 			const candidate = index === 1 ? baseName : `${baseName} (${index})`
 			if (usedNames.has(candidate)) continue

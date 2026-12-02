@@ -1,17 +1,65 @@
 import {OWNER_USER_ID} from '../user/constants.ts'
 
-// The folders Titan makes in every account's home. On disk, and in every path
-// the API takes or returns, they keep these English names: apps rely on them
-// (/Home/Downloads). Only the `name` handed to clients reads in the account's
-// language, so every client (the web UI, the mobile apps) shows the same.
+// The folders Titan makes in every account's home, by what they are for. Each
+// account stores which folder on disk plays which role (`homeFolders`), named
+// in the account's language when the account was made: a German account has
+// Dokumente and Fotos. Accounts from before 0.4.1 that were never moved over
+// keep the English names. Everything that means "the account's Photos folder"
+// asks for the role, never for a fixed name.
 // Keep in sync with packages/ui/src/features/files/utils/localized-folder-name.ts.
-export const HOME_FOLDER_NAMES = ['Downloads', 'Documents', 'Photos', 'Videos'] as const
+// The order is the order of the default favorites.
+export const HOME_FOLDER_ROLES = ['downloads', 'documents', 'photos', 'videos'] as const
 
-type HomeFolderName = (typeof HOME_FOLDER_NAMES)[number]
+export type HomeFolderRole = (typeof HOME_FOLDER_ROLES)[number]
+export type HomeFolders = Record<HomeFolderRole, string>
 
-// Languages without an entry (English among them) keep the names on disk
-const LOCALIZED_HOME_FOLDER_NAMES: Record<string, Record<HomeFolderName, string>> = {
-	de: {Downloads: 'Downloads', Documents: 'Dokumente', Photos: 'Fotos', Videos: 'Videos'},
+// The names every home folder had before 0.4.1, and still has in English
+export const legacyHomeFolderNames: Readonly<HomeFolders> = Object.freeze({
+	downloads: 'Downloads',
+	documents: 'Documents',
+	photos: 'Photos',
+	videos: 'Videos',
+})
+
+// Languages with their own names. Any other language gets the English ones.
+const HOME_FOLDER_NAMES_BY_LANGUAGE: Record<string, Readonly<HomeFolders>> = {
+	en: legacyHomeFolderNames,
+	de: Object.freeze({downloads: 'Downloads', documents: 'Dokumente', photos: 'Fotos', videos: 'Videos'}),
+}
+
+// "de-DE", "de_AT" and "DE" all count as German
+function baseLanguage(language: string | undefined) {
+	return language?.toLowerCase().split(/[-_]/)[0] ?? ''
+}
+
+// The names a new account gets for its home folders in `language`
+export function defaultHomeFolderNames(language?: string): HomeFolders {
+	return {...(HOME_FOLDER_NAMES_BY_LANGUAGE[baseLanguage(language)] ?? legacyHomeFolderNames)}
+}
+
+// A folder name directly in the home, as a stored role map may hold it
+function isHomeFolderName(name: unknown): name is string {
+	return (
+		typeof name === 'string' &&
+		name.length > 0 &&
+		name.length <= 255 &&
+		name !== '.' &&
+		name !== '..' &&
+		!name.includes('/') &&
+		!name.includes('\0')
+	)
+}
+
+export function isHomeFolders(value: unknown): value is HomeFolders {
+	if (!value || typeof value !== 'object') return false
+	const folders = value as Record<string, unknown>
+	const names = HOME_FOLDER_ROLES.map((role) => folders[role])
+	return names.every(isHomeFolderName) && new Set(names).size === names.length
+}
+
+// The stored role map, or the English names for an account that has none
+export function homeFoldersOrLegacy(stored: unknown): HomeFolders {
+	return isHomeFolders(stored) ? {...stored} : {...legacyHomeFolderNames}
 }
 
 // An account's home (owner: /Home, member: /Users/<id>)
@@ -19,32 +67,61 @@ export function homeRootForUser(userId: string = OWNER_USER_ID) {
 	return userId === OWNER_USER_ID ? '/Home' : `/Users/${userId}`
 }
 
-// The folder's name on disk when `virtualPath` is one of the home folders, else undefined
-function homeFolderName(virtualPath: string, homeRoot: string): HomeFolderName | undefined {
-	if (!virtualPath.startsWith(`${homeRoot}/`)) return undefined
-	const name = virtualPath.slice(homeRoot.length + 1)
-	return (HOME_FOLDER_NAMES as readonly string[]).includes(name) ? (name as HomeFolderName) : undefined
+// The account's home folders as virtual paths, in role order
+export function homeFolderPaths(homeRoot: string, folders: HomeFolders = legacyHomeFolderNames) {
+	return HOME_FOLDER_ROLES.map((role) => `${homeRoot}/${folders[role]}`)
 }
 
-export function isHomeFolderPath(virtualPath: string, homeRoot: string) {
-	return homeFolderName(virtualPath, homeRoot) !== undefined
+// The role of the home folder at `virtualPath`, or undefined when it isn't one
+export function homeFolderRoleForPath(
+	virtualPath: string,
+	homeRoot: string,
+	folders: HomeFolders = legacyHomeFolderNames,
+): HomeFolderRole | undefined {
+	if (!virtualPath.startsWith(`${homeRoot}/`)) return undefined
+	const name = virtualPath.slice(homeRoot.length + 1)
+	return HOME_FOLDER_ROLES.find((role) => folders[role] === name)
+}
+
+export function isHomeFolderPath(virtualPath: string, homeRoot: string, folders?: HomeFolders) {
+	return homeFolderRoleForPath(virtualPath, homeRoot, folders) !== undefined
 }
 
 // What to call the home folder at `virtualPath` in `language` ("de", "de-DE"),
-// or undefined when it isn't one or the language keeps the names on disk
-export function localizedHomeFolderName(virtualPath: string, homeRoot: string, language?: string) {
-	const name = homeFolderName(virtualPath, homeRoot)
-	if (!name || !language) return undefined
-	const table = LOCALIZED_HOME_FOLDER_NAMES[language.toLowerCase().split(/[-_]/)[0]]
-	return table?.[name]
+// or undefined when it isn't one or the language has no names of its own. A
+// folder already named in that language reads as it is; an English one on a
+// German account (one whose German name was taken by the user's own folder)
+// still reads in German.
+export function localizedHomeFolderName(
+	virtualPath: string,
+	homeRoot: string,
+	language: string | undefined,
+	folders?: HomeFolders,
+) {
+	const role = homeFolderRoleForPath(virtualPath, homeRoot, folders)
+	if (!role) return undefined
+	return HOME_FOLDER_NAMES_BY_LANGUAGE[baseLanguage(language)]?.[role]
 }
 
-// The item as a client shows it: a home folder renamed into `language`, its path untouched
+// The item as a client shows it: a home folder named in `language`, its path untouched
 export function localizeHomeFolder<T extends {path: string; name: string}>(
 	item: T,
 	homeRoot: string,
-	language?: string,
+	language: string | undefined,
+	folders?: HomeFolders,
 ): T {
-	const name = localizedHomeFolderName(item.path, homeRoot, language)
+	const name = localizedHomeFolderName(item.path, homeRoot, language, folders)
 	return name && name !== item.name ? {...item, name} : item
+}
+
+export type PathRename = {from: string; to: string}
+
+// `path` with the first rename whose `from` is it or one of its parents
+// applied, else `path` itself
+export function rewriteVirtualPath(path: string, renames: readonly PathRename[]) {
+	for (const {from, to} of renames) {
+		if (path === from) return to
+		if (path.startsWith(`${from}/`)) return `${to}${path.slice(from.length)}`
+	}
+	return path
 }

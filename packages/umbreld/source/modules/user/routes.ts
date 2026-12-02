@@ -20,6 +20,7 @@ import type {Context} from '../server/trpc/context.ts'
 import {privateProcedure, privateProcedureWithMembers, publicProcedure, router} from '../server/trpc/trpc.ts'
 import {accountAvatarUrl, serializeAccountAvatar} from './avatar-api.ts'
 import {OWNER_USER_ID} from './constants.ts'
+import {homeFoldersOrLegacy} from '../files/home-folder-names.ts'
 import type {AccountLoginValidation} from './user.ts'
 import {isWallpaperId, resolveWallpaperAppearance} from './wallpapers.ts'
 
@@ -431,6 +432,8 @@ export default router({
 				...(member.avatarHash ? {avatarUrl: accountAvatarUrl(accountId, member.avatarHash)} : {}),
 				role: 'member' as const,
 				homePath: `/Users/${accountId}`,
+				// The folder on disk for each home folder role (Dokumente, Fotos, …)
+				homeFolders: homeFoldersOrLegacy(member.homeFolders),
 				sambaEnabled: Boolean(member.sambaPassword),
 				sambaUsername: ctx.umbreld.files.samba.getShareUsername(accountId),
 				wallpaper: resolveWallpaperAppearance(member.wallpaper),
@@ -446,6 +449,7 @@ export default router({
 			...(user.avatarHash ? {avatarUrl: accountAvatarUrl(accountId, user.avatarHash)} : {}),
 			role: 'owner' as const,
 			homePath: '/Home',
+			homeFolders: await ctx.umbreld.files.homeFolders(OWNER_USER_ID),
 			sambaEnabled: true,
 			sambaUsername: ctx.umbreld.files.samba.getShareUsername(accountId),
 			wallpaper: resolveWallpaperAppearance(user.wallpaper),

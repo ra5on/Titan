@@ -4,7 +4,7 @@ import type {FileChangeEvent} from './watcher.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import AsyncBurstCache from '../utilities/async-burst-cache.ts'
 import AppDirectoryMonitor from './app-directory-monitor.ts'
-import {HOME_FOLDER_NAMES} from './home-folder-names.ts'
+import {homeFolderPaths, homeFoldersOrLegacy, homeRootForUser} from './home-folder-names.ts'
 
 const WATCHER_SNAPSHOT_TTL_MS = 1000
 
@@ -43,7 +43,8 @@ export default class Favorites {
 	// Get favorites
 	async #get(userId: string) {
 		const favorites = await this.#umbreld.user.getAccountFavorites(userId)
-		return this.#normalizeFavorites(favorites ?? this.#defaultFavorites(userId))
+		if (favorites) return this.#normalizeFavorites(favorites)
+		return this.#defaultFavorites(userId, await this.#umbreld.user.getAccountHomeFolders(userId))
 	}
 
 	// Remove favorites on deletion
@@ -82,15 +83,15 @@ export default class Favorites {
 	// Every account's favorites
 	async #allFavorites() {
 		const accounts = await this.#watcherFavorites.get()
-		return accounts.flatMap(({userId, favorites}) =>
-			this.#normalizeFavorites(favorites ?? this.#defaultFavorites(userId)),
+		return accounts.flatMap(({userId, favorites, homeFolders}) =>
+			this.#normalizeFavorites(favorites ?? this.#defaultFavorites(userId, homeFolders)),
 		)
 	}
 
 	async removeWithin(virtualDeletedPath: string) {
 		const accounts = await this.#watcherFavorites.get()
-		for (const {userId, favorites: storedFavorites} of accounts) {
-			const favorites = this.#normalizeFavorites(storedFavorites ?? this.#defaultFavorites(userId))
+		for (const {userId, favorites: storedFavorites, homeFolders} of accounts) {
+			const favorites = this.#normalizeFavorites(storedFavorites ?? this.#defaultFavorites(userId, homeFolders))
 			const deletedFavorites = favorites.filter(
 				(favorite) => favorite === virtualDeletedPath || favorite.startsWith(`${virtualDeletedPath}/`),
 			)
@@ -136,8 +137,9 @@ export default class Favorites {
 		if (!allowedOperations.includes('favorite')) throw new Error('[operation-not-allowed]')
 
 		// Save entry in the store
+		const homeFolders = await this.#umbreld.user.getAccountHomeFolders(userId)
 		await this.#umbreld.user.updateAccountFavorites(userId, (stored) => {
-			const favorites = this.#normalizeFavorites(stored ?? this.#defaultFavorites(userId))
+			const favorites = this.#normalizeFavorites(stored ?? this.#defaultFavorites(userId, homeFolders))
 			if (favorites.includes(virtualPath)) return undefined
 			return [...favorites, virtualPath]
 		})
@@ -152,8 +154,9 @@ export default class Favorites {
 	async removeFavorite(virtualPath: string, userId: string = OWNER_USER_ID) {
 		virtualPath = this.#umbreld.files.normalizeVirtualPath(virtualPath)
 		let deleted = false
+		const homeFolders = await this.#umbreld.user.getAccountHomeFolders(userId)
 		await this.#umbreld.user.updateAccountFavorites(userId, (stored) => {
-			const favorites = this.#normalizeFavorites(stored ?? this.#defaultFavorites(userId))
+			const favorites = this.#normalizeFavorites(stored ?? this.#defaultFavorites(userId, homeFolders))
 			const newFavorites = favorites.filter((favorite) => favorite !== virtualPath)
 			deleted = newFavorites.length < favorites.length
 			return deleted ? newFavorites : undefined
@@ -162,9 +165,9 @@ export default class Favorites {
 		return deleted
 	}
 
-	#defaultFavorites(userId: string) {
-		const home = userId === OWNER_USER_ID ? '/Home' : `/Users/${userId}`
-		return HOME_FOLDER_NAMES.map((folder) => `${home}/${folder}`)
+	// The account's home folders, by the names it has on disk
+	#defaultFavorites(userId: string, homeFolders: unknown) {
+		return homeFolderPaths(homeRootForUser(userId), homeFoldersOrLegacy(homeFolders))
 	}
 
 	#normalizeFavorites(favorites: string[]) {

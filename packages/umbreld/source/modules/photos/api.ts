@@ -26,7 +26,6 @@ import {lookupMimeType} from '../files/mime.ts'
 import type UploadDiskPreflight from '../server/upload-disk-preflight.ts'
 import {PRIVATE_IMMUTABLE_CACHE_CONTROL} from '../server/cache-control.ts'
 import type {ThumbnailVariant} from '../files/thumbnail-support.ts'
-import {OWNER_USER_ID} from '../user/constants.ts'
 
 import {
 	PHOTO_CLOUD_IDENTIFIER_MAX_BYTES,
@@ -250,8 +249,9 @@ function accountId(response: express.Response) {
 	return principal.accountId
 }
 
-function uploadDirectoryForAccount(id: string) {
-	return id === OWNER_USER_ID ? '/Home/Photos' : `/Users/${id}/Photos`
+// Uploads land in the account's Photos folder (Fotos on a German account)
+function uploadDirectoryForAccount(umbreld: Umbreld, id: string) {
+	return umbreld.files.homeFolderPath(id, 'photos')
 }
 
 function requestedByteRange(header: string | undefined, size: number) {
@@ -573,7 +573,7 @@ export default function api(umbreld: Umbreld, uploadDiskPreflight: UploadDiskPre
 			const id = accountId(response)
 			let importStatus: 'imported' | 'duplicate' | undefined
 			const upload = await receiveUpload(umbreld, uploadDiskPreflight, request, response, {
-				virtualPath: `${uploadDirectoryForAccount(id)}/${name}`,
+				virtualPath: `${await uploadDirectoryForAccount(umbreld, id)}/${name}`,
 				collision: 'keep-both',
 				calculateBlake3: true,
 				modifiedMs: lastModified,

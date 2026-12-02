@@ -221,7 +221,7 @@ describe('photo backup API', () => {
 		const photos = {
 			getBackupSource,
 			withBackupSource,
-			backupSourceVirtualDirectory: () => `/Home/Photos/${source.directoryName}`,
+			backupSourceVirtualDirectory: async () => `/Home/Photos/${source.directoryName}`,
 			prepareBackupResourcePath: async (_source: typeof source, resourceKey: string, fileExtension: string) =>
 				`/Home/Photos/${source.directoryName}/${resourceKey.slice(0, 2)}/${resourceKey}.${fileExtension.toLowerCase()}`,
 			registerBackupResource,

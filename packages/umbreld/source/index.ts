@@ -10,6 +10,7 @@ import FileStore from './modules/utilities/file-store.ts'
 import Migration from './modules/startup-migrations/index.ts'
 import Server from './modules/server/index.ts'
 import User, {type MemberRecord} from './modules/user/user.ts'
+import type {HomeFolders} from './modules/files/home-folder-names.ts'
 import AppStore from './modules/apps/app-store.ts'
 import Apps from './modules/apps/apps.ts'
 import Files from './modules/files/files.ts'
@@ -76,6 +77,10 @@ type StoreSchema = {
 		language?: string
 		temperatureUnit?: string
 	}
+	// Which folder in the owner's home plays which role (Documents, Photos, …),
+	// named in the owner's language. Missing until startup has moved the owner
+	// over, which then means the English names.
+	homeFolders?: HomeFolders
 	// Active members and permanent tombstones for deleted member ids. Member ids
 	// are security identities used by sessions, paths, and shares, so they must
 	// never be assigned to a different account after deletion.

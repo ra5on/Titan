@@ -254,6 +254,7 @@ test('registers the same physical member roots with Watcher and FileIndex', asyn
 		dataDirectory,
 		logger: {createChildLogger: () => ({error})},
 		eventBus: {emit: vi.fn()},
+		user: {getAccountHomeFolders: vi.fn(async () => undefined)},
 	} as unknown as Umbreld)
 	const addPath = vi.fn(async () => {})
 	const addRoot = vi.fn(async () => {})

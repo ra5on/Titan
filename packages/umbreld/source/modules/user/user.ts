@@ -4,10 +4,12 @@ import {$} from 'execa'
 
 import type Umbreld from '../../index.ts'
 import type {ViewPreferences} from '../files/files.ts'
+import type {HomeFolders} from '../files/home-folder-names.ts'
 
 import AttemptLimiter from '../utilities/attempt-limiter.ts'
 import * as totp from '../utilities/totp.ts'
 import {removeAccountAvatarDirectory} from './avatar.ts'
+import {defaultHomeFolderNames} from '../files/home-folder-names.ts'
 import {OWNER_USER_ID} from './constants.ts'
 
 export type Member = {
@@ -26,6 +28,9 @@ export type Member = {
 	temperatureUnit?: string
 	viewPreferences?: Partial<ViewPreferences>
 	favorites?: string[]
+	// Which folder in the member's home plays which role (Documents, Photos, …).
+	// Missing on members from before 0.4.1 until startup moves them over.
+	homeFolders?: HomeFolders
 	// Enabled desktop widgets. Undefined means the member has never changed
 	// them and gets the defaults at read time.
 	widgets?: string[]
@@ -194,6 +199,11 @@ export default class User {
 		// Save the user
 		await this.setName(name)
 		await this.setLanguage(language)
+		// The home folders are named in the language chosen here (Dokumente, Fotos).
+		// Should this fail, the next start names them as it moves accounts over.
+		await this.#umbreld.files
+			.setUpOwnerHomeFolders(language)
+			.catch((error) => this.logger.error('Failed to set up the home folders', error))
 		// We can do this a cleaner way if we refactor widgets into a proper module
 		await this.#umbreld.store.set('widgets', DEFAULT_WIDGETS)
 		// Drives the tips on the homescreen until the user dismisses
@@ -309,7 +319,8 @@ export default class User {
 			let id = capitalise(base)
 			for (let suffix = 2; takenIds.has(id); suffix++) id = capitalise(`${base}-${suffix}`)
 
-			member = {id, name, hashedPassword, language: owner?.language ?? 'en'}
+			const language = owner?.language ?? 'en'
+			member = {id, name, hashedPassword, language, homeFolders: defaultHomeFolderNames(language)}
 			await set('members', [...memberRecords, member])
 		})
 		if (!member) throw new Error('User creation failed')
@@ -674,6 +685,19 @@ export default class User {
 		return this.#updateMember(userId, {viewPreferences})
 	}
 
+	// Which folder in the account's home plays which role, or undefined for an
+	// account from before 0.4.1 that startup hasn't moved over yet
+	async getAccountHomeFolders(userId: string): Promise<HomeFolders | undefined> {
+		if (userId === OWNER_USER_ID) return this.#store.get('homeFolders')
+		const member = await this.getMember(userId)
+		return member?.homeFolders
+	}
+
+	async setAccountHomeFolders(userId: string, homeFolders: HomeFolders) {
+		if (userId === OWNER_USER_ID) return this.#store.set('homeFolders', homeFolders)
+		return this.#updateMember(userId, {homeFolders})
+	}
+
 	// Get an account's file favorites. Owner data retains its established store
 	// location; member data lives with the rest of that member's private state.
 	async getAccountFavorites(userId: string): Promise<string[] | undefined> {
@@ -687,10 +711,10 @@ export default class User {
 	async getAllAccountFavorites() {
 		const store = await this.#store.get()
 		return [
-			{userId: OWNER_USER_ID, favorites: store.files?.favorites},
+			{userId: OWNER_USER_ID, favorites: store.files?.favorites, homeFolders: store.homeFolders},
 			...(store.members ?? [])
 				.filter(isActiveMember)
-				.map((member) => ({userId: member.id, favorites: member.favorites})),
+				.map((member) => ({userId: member.id, favorites: member.favorites, homeFolders: member.homeFolders})),
 		]
 	}
 

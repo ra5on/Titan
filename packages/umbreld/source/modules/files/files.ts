@@ -51,7 +51,18 @@ import {CLOUD_DESTINATION_MISSING_ERROR, isOsJunkBasename, type DestinationRef} 
 import FileIndex, {type FileIndexRoot} from './file-index.ts'
 import type {PublishedFileRevision} from './file-index-enrichment.ts'
 import {lookupMimeType} from './mime.ts'
-import {HOME_FOLDER_NAMES, homeRootForUser, isHomeFolderPath, localizeHomeFolder} from './home-folder-names.ts'
+import {
+	HOME_FOLDER_ROLES,
+	type HomeFolderRole,
+	type HomeFolders,
+	defaultHomeFolderNames,
+	homeFolderPaths,
+	homeFoldersOrLegacy,
+	homeRootForUser,
+	isHomeFolderPath,
+	legacyHomeFolderNames,
+	localizeHomeFolder,
+} from './home-folder-names.ts'
 
 import type Umbreld from '../../index.ts'
 import {dataPoolPathPattern} from '../hardware/data-pools.ts'
@@ -279,7 +290,9 @@ export default class Files {
 			)
 
 		// Start submodules
-		await this.#umbreld.hardware.dataPools.start().catch((error) => this.logger.error('Failed to mount data pools', error))
+		await this.#umbreld.hardware.dataPools
+			.start()
+			.catch((error) => this.logger.error('Failed to mount data pools', error))
 		await this.watcher.start().catch((error) => this.logger.error(`Failed to start watcher`, error))
 		this.fileIndex.startBackgroundReconciliation()
 		await this.samba.start().catch((error) => this.logger.error(`Failed to start samba`, error))
@@ -291,21 +304,66 @@ export default class Files {
 		await this.cloud.start({background: true}).catch((error) => this.logger.error(`Failed to start cloud`, error))
 	}
 
+	// Give the owner the default favorites, once: the home folders, made if
+	// missing. The owner's home folders are named when the owner registers (or,
+	// for an owner from before 0.4.1, when startup moves them over), so before
+	// that there is nothing to do yet.
 	async firstRun() {
-		// Check if we've already setup favorites
-		const isFavoritesInitialized = (await this.#umbreld.store.get('files.favorites')) === undefined
-		if (!isFavoritesInitialized) return
+		const storedFolders = await this.#umbreld.user.getAccountHomeFolders(OWNER_USER_ID)
+		if (!storedFolders) return
+		if ((await this.#umbreld.store.get('files.favorites')) !== undefined) return
 
-		// Initialize default favorites
-		const defaultFavourites = HOME_FOLDER_NAMES.map((folder) => `/Home/${folder}`)
-		for (const favorite of defaultFavourites) {
-			await this.createDirectory(favorite).catch((error) =>
-				this.logger.error(`Failed to ensure directory '${favorite}' exists`, error),
-			)
-			await this.favorites
-				.addFavorite(favorite)
-				.catch((error) => this.logger.error(`Failed to initialize favorite '${favorite}'`, error))
+		const favorites = homeFolderPaths('/Home', homeFoldersOrLegacy(storedFolders))
+		for (const favorite of favorites) {
+			const systemPath = this.virtualToSystemPathUnsafe(favorite)
+			try {
+				await fse.ensureDir(systemPath)
+				await this.chownSystemPath(systemPath).catch(() => {})
+			} catch (error) {
+				this.logger.error(`Failed to ensure directory '${favorite}' exists`, error)
+			}
 		}
+		await this.#umbreld.user
+			.updateAccountFavorites(OWNER_USER_ID, (stored) => (stored === undefined ? favorites : undefined))
+			.catch((error) => this.logger.error('Failed to initialize the default favorites', error))
+	}
+
+	// Which folder in the account's home plays which role: the account's own
+	// names, or the English ones for an account startup hasn't moved over yet
+	async homeFolders(userId: string = OWNER_USER_ID): Promise<HomeFolders> {
+		return homeFoldersOrLegacy(await this.#umbreld.user.getAccountHomeFolders(userId))
+	}
+
+	// The virtual path of the account's home folder for `role`, e.g. /Home/Fotos
+	async homeFolderPath(userId: string, role: HomeFolderRole) {
+		return `${homeRootForUser(userId)}/${(await this.homeFolders(userId))[role]}`
+	}
+
+	// Name the owner's home folders in the language picked at registration and
+	// make them, with the default favorites. A first boot never makes English
+	// folders (see firstRun), but an image an older Titan once started may hold
+	// them, still empty: those make way for their German names.
+	async setUpOwnerHomeFolders(language: string) {
+		if (await this.#umbreld.user.getAccountHomeFolders(OWNER_USER_ID)) return
+		const home = this.getBaseDirectory('/Home')
+		const folders = defaultHomeFolderNames(language)
+		for (const role of HOME_FOLDER_ROLES) {
+			const legacyName = legacyHomeFolderNames[role]
+			if (folders[role] === legacyName) continue
+			const legacySystemPath = nodePath.join(home, legacyName)
+			if (!(await fse.pathExists(legacySystemPath))) continue
+			// rmdir only removes an empty folder. Anything in it, and it stays the folder for its role.
+			const removed = await fse.rmdir(legacySystemPath).then(
+				() => true,
+				() => false,
+			)
+			if (!removed) {
+				this.logger.log(`Keeping '${legacyName}' as the owner's ${role} folder since it isn't empty`)
+				folders[role] = legacyName
+			}
+		}
+		await this.#umbreld.user.setAccountHomeFolders(OWNER_USER_ID, folders)
+		await this.firstRun()
 	}
 
 	async stop() {
@@ -334,7 +392,7 @@ export default class Files {
 		return userId === OWNER_USER_ID ? '/Trash' : `/Users/${userId}/Trash`
 	}
 
-	// The folders Titan makes in the account's home (Documents, Photos, …) as
+	// The folders Titan makes in the account's home (Dokumente, Fotos, …) as
 	// clients show them: named in the account's language, their paths untouched.
 	// Only for what is handed to clients; everything else works with the names on disk.
 	async localizeHomeFolders<T extends {path: string; name: string}>(
@@ -342,12 +400,16 @@ export default class Files {
 		userId: string = OWNER_USER_ID,
 	): Promise<T[]> {
 		const homeRoot = homeRootForUser(userId)
-		if (!items.some((item) => isHomeFolderPath(item.path, homeRoot))) return items
+		const folders = await this.homeFolders(userId).catch((error) => {
+			this.logger.error(`Failed to read the home folders of account '${userId}'`, error)
+			return homeFoldersOrLegacy(undefined)
+		})
+		if (!items.some((item) => isHomeFolderPath(item.path, homeRoot, folders))) return items
 		const language = await this.#umbreld.user.getAccountLanguage(userId).catch((error) => {
 			this.logger.error(`Failed to read the language of account '${userId}'`, error)
 			return undefined
 		})
-		return items.map((item) => localizeHomeFolder(item, homeRoot, language))
+		return items.map((item) => localizeHomeFolder(item, homeRoot, language, folders))
 	}
 
 	// Create a member's home + trash directories with the default skeleton.
@@ -357,7 +419,8 @@ export default class Files {
 		const home = this.#memberHomeDirectory(slug)
 		const trash = this.#memberTrashDirectory(slug)
 		const trashMeta = this.trashMetaDirectoryForUser(slug)
-		const skeleton = HOME_FOLDER_NAMES.map((folder) => nodePath.join(home, folder))
+		const folders = await this.homeFolders(slug)
+		const skeleton = HOME_FOLDER_ROLES.map((role) => nodePath.join(home, folders[role]))
 		for (const directory of [home, trash, trashMeta, ...skeleton]) {
 			await fse.ensureDir(directory)
 			await this.chownSystemPath(directory).catch(() => {})
@@ -918,7 +981,9 @@ export default class Files {
 		const statuses = (await Promise.all(fileJobs)).filter((file) => file !== undefined) as File[]
 		let files = await this.annotateIndexedDirectorySizes(statuses)
 		if (virtualPath === '/External' && files.some(({path}) => dataPoolPathPattern.test(path))) {
-			const pools = new Map((await this.#umbreld.hardware.dataPools.mountedLocations()).map(({path, name}) => [path, name]))
+			const pools = new Map(
+				(await this.#umbreld.hardware.dataPools.mountedLocations()).map(({path, name}) => [path, name]),
+			)
 			files = files.flatMap((file) => {
 				if (!dataPoolPathPattern.test(file.path)) return [file]
 				const name = pools.get(file.path)
@@ -2151,6 +2216,11 @@ export default class Files {
 	// may touch a path) is a separate concern, see ownerOfPath / virtualToSystemPath.
 
 	// The physical directory holding a member's home / trash
+	// The account's home on disk (owner: <data>/home, member: <data>/members/<id>/home)
+	homeSystemDirectory(userId: string) {
+		return userId === OWNER_USER_ID ? this.getBaseDirectory('/Home') : this.#memberHomeDirectory(userId)
+	}
+
 	#memberHomeDirectory(slug: string) {
 		return `${this.#umbreld.dataDirectory}/members/${slug}/home`
 	}
