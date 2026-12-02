@@ -7,12 +7,19 @@ import {TbAlertTriangle} from 'react-icons/tb'
 import {Link, useNavigate} from 'react-router-dom'
 import {arrayIncludes} from 'ts-extras'
 
-import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger} from '@/components/ui/context-menu'
+import {
+	ContextMenu,
+	ContextMenuCheckboxItem,
+	ContextMenuContent,
+	ContextMenuItem,
+	ContextMenuTrigger,
+} from '@/components/ui/context-menu'
 import {FadeInImg} from '@/components/ui/fade-in-img'
 import {contextMenuClasses} from '@/components/ui/shared/menu'
 import {registryAppPath} from '@/constants/app-store'
 import {canRestart, canStart, canStop, useAppInstall} from '@/hooks/use-app-install'
 import {useLaunchApp} from '@/hooks/use-launch-app'
+import {useOpenInViewer} from '@/hooks/use-open-in-viewer'
 import {indexRegistryApps} from '@/lib/app-store-registry'
 import {cn} from '@/lib/utils'
 import {getAppWarning} from '@/modules/apps/app-warnings'
@@ -181,6 +188,7 @@ export function AppIconConnected({appId}: {appId: string}) {
 	const userQ = trpcReact.user.get.useQuery()
 	const isMember = userQ.data?.role === 'member'
 	const [showMemberUnavailableDialog, setShowMemberUnavailableDialog] = useState(false)
+	const viewer = useOpenInViewer(appId, {enabled: !!userQ.data && !isMember})
 
 	if (!userApp || !userApp.app) return <AppIcon label='' src='' />
 
@@ -277,6 +285,15 @@ export function AppIconConnected({appId}: {appId: string}) {
 					<ContextMenuItem disabled={restartDisabled} onSelect={restartDisabled ? undefined : appInstall.restart}>
 						{t('restart')}
 					</ContextMenuItem>
+
+					{/* Open in a window inside Titan instead of a browser tab */}
+					<ContextMenuCheckboxItem
+						checked={viewer.openInViewer}
+						disabled={viewer.isPending}
+						onCheckedChange={(checked) => viewer.setOpenInViewer(checked === true)}
+					>
+						{t('desktop.app.context.open-in-viewer')}
+					</ContextMenuCheckboxItem>
 
 					{/* App settings */}
 					<ContextMenuItem asChild>

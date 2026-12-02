@@ -6,6 +6,7 @@ import {useApps} from '@/providers/apps'
 import {trpcReact} from '@/trpc/trpc'
 import {useLinkToDialog} from '@/utils/dialog'
 import {appToUrl, appToUrlWithAppPath, getAlwaysOpenHttpsRequiredApps, isOnionPage, urlJoin} from '@/utils/misc'
+import {opensInViewer} from '@/utils/opens-in-viewer'
 
 /**
  * There's a strong temptation to make launching an app just a link to the app's URL:
@@ -41,6 +42,8 @@ export function useLaunchApp() {
 	// Open tracking is owner-only (it powers the owner's cmd-k suggestions)
 	const userQ = trpcReact.user.get.useQuery()
 	const isMember = userQ.data?.role === 'member'
+	// Apps open in a browser tab, unless the owner chose a window inside Titan for one
+	const openInViewerQ = trpcReact.apps.openInViewer.useQuery(undefined, {enabled: !!userQ.data && !isMember})
 
 	const handleLaunch = (appId: string, options?: {path?: string; direct?: boolean; protocol?: 'http:' | 'https:'}) => {
 		const app = userApp.userAppsKeyed?.[appId]
@@ -53,7 +56,7 @@ export function useLaunchApp() {
 		const open = (path?: string, protocol = location.protocol) => {
 			if (!isMember) trackOpenMut.mutate({appId})
 			const url = path ? urlJoin(appToUrl(app, protocol), path) : appToUrlWithAppPath(app, protocol)
-			if (isMember || app.torOnly) {
+			if (!opensInViewer({appId, isMember, torOnly: app.torOnly, openInViewer: openInViewerQ.data})) {
 				window.open(url, '_blank')?.focus()
 				return
 			}

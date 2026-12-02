@@ -5,6 +5,7 @@ import {useTranslation} from 'react-i18next'
 import {
 	TbAdjustmentsHorizontal,
 	TbAlertTriangle,
+	TbAppWindow,
 	TbDatabase,
 	TbInfoCircle,
 	TbKey,
@@ -30,6 +31,7 @@ import {ImmersiveDialog, ImmersiveDialogSplitContent} from '@/components/ui/imme
 import {Switch} from '@/components/ui/switch'
 import {toast} from '@/components/ui/toast'
 import {registryAppPath} from '@/constants/app-store'
+import {useOpenInViewer} from '@/hooks/use-open-in-viewer'
 import {useQueryParams} from '@/hooks/use-query-params'
 import {cn} from '@/lib/utils'
 import {appStateToString} from '@/modules/app-store/app-state-strings'
@@ -238,6 +240,7 @@ function AppSettingsDialogForApp({
 }) {
 	const {t, i18n} = useTranslation()
 	const navigate = useNavigate()
+	const viewer = useOpenInViewer(app.id)
 	const [view, setView] = useState<AppSettingsView>(openView ?? (openDependency ? 'connections' : 'home'))
 	const [selectedDependencies, setSelectedDependencies] = useState(app.selectedDependencies)
 	const [customMounts, setCustomMounts] = useState<AppCustomMount[]>(app.storage?.customMounts ?? [])
@@ -485,6 +488,20 @@ function AppSettingsDialogForApp({
 								onCheckedChange={onAuthToggle}
 							/>
 						) : undefined
+					}
+				/>
+				<SettingsControlRow
+					title={t('app-settings.open-in-viewer.title')}
+					description={t('app-settings.open-in-viewer.description')}
+					icon={TbAppWindow}
+					tone={1}
+					control={
+						<Switch
+							aria-label={t('app-settings.open-in-viewer.title')}
+							checked={viewer.openInViewer}
+							disabled={viewer.isPending}
+							onCheckedChange={viewer.setOpenInViewer}
+						/>
 					}
 				/>
 				<SettingsNavigationRow

@@ -17,6 +17,7 @@ const fixtures = vi.hoisted(() => ({
 	hideCredentials: vi.fn(),
 	warning: vi.fn(),
 	role: 'owner',
+	openInViewer: [] as string[],
 }))
 vi.mock('react-i18next', () => ({useTranslation: () => ({t: (key: string) => key})}))
 vi.mock('@/components/ui/toast', () => ({toast: {warning: fixtures.warning}}))
@@ -30,6 +31,7 @@ vi.mock('@/trpc/trpc', () => ({
 		apps: {
 			trackOpen: {useMutation: () => ({mutate: fixtures.trackOpen})},
 			hideCredentialsBeforeOpen: {useMutation: () => ({mutate: fixtures.hideCredentials, isPending: false})},
+			openInViewer: {useQuery: () => ({data: fixtures.openInViewer})},
 		},
 		user: {get: {useQuery: () => ({data: {role: fixtures.role}})}},
 	},
@@ -72,6 +74,7 @@ describe('app launch dialog', () => {
 			credentials: {showBeforeOpen: true, defaultUsername: 'admin', defaultPassword: 'secret'},
 		} as UserApp
 		fixtures.role = 'owner'
+		fixtures.openInViewer = []
 		container = document.createElement('div')
 		document.body.appendChild(container)
 		root = createRoot(container)
@@ -98,6 +101,13 @@ describe('app launch dialog', () => {
 		await act(async () => container.querySelector<HTMLButtonElement>('#launch')!.click())
 	}
 
+	// Apps open in a browser tab unless the owner chose a window inside Titan for them
+	function expectTab(path: string) {
+		expect(window.open).toHaveBeenCalledOnce()
+		const url = new URL(String(vi.mocked(window.open).mock.calls[0][0]))
+		expect(url.pathname + url.search + url.hash).toBe(path)
+	}
+
 	function expectViewer(path: string, appId = 'demo') {
 		expect(window.open).not.toHaveBeenCalled()
 		expect(container.querySelector('output')?.textContent).toBe(`/apps-viewer/${appId}?${new URLSearchParams({path})}`)
@@ -119,7 +129,7 @@ describe('app launch dialog', () => {
 		return [...document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')]
 	}
 
-	test('shows both requirements in one persistent modal and opens the deep link inside the desktop', async () => {
+	test('shows both requirements in one persistent modal and opens the deep link in a browser tab', async () => {
 		await launch({path: '/deep/link?next=a&view=b#item'})
 		expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
 		expect(dialog()?.textContent).toContain('default-credentials.username')
@@ -130,7 +140,7 @@ describe('app launch dialog', () => {
 		expect(window.open).not.toHaveBeenCalled()
 		await clickButton('app-requires-https-dialog-action')
 		await settleClose()
-		expectViewer('/deep/link?next=a&view=b#item')
+		expectTab('/deep/link?next=a&view=b#item')
 		expect(fixtures.trackOpen).toHaveBeenCalledExactlyOnceWith({appId: 'demo'})
 		expect(dialog()).toBeNull()
 	})
@@ -141,7 +151,7 @@ describe('app launch dialog', () => {
 		expect(checkboxes()).toHaveLength(1)
 		expect(dialog()?.textContent).not.toContain('app-requires-https-dialog-description')
 		await clickButton('default-credentials.open')
-		expectViewer('/app/')
+		expectTab('/app/')
 	})
 
 	test.each([
@@ -170,7 +180,7 @@ describe('app launch dialog', () => {
 			expect(dialog()?.textContent?.includes('app-requires-https-dialog-description')).toBe(requiresHttps)
 			await clickButton(action)
 			await settleClose()
-			expectViewer('/second-app/', 'second')
+			expectTab('/second-app/')
 			expect(fixtures.trackOpen).toHaveBeenCalledExactlyOnceWith({appId: 'second'})
 		},
 	)
@@ -181,17 +191,17 @@ describe('app launch dialog', () => {
 		expect(checkboxes()).toHaveLength(1)
 		expect(dialog()?.textContent).not.toContain('default-credentials.username')
 		await clickButton('app-requires-https-dialog-action')
-		expectViewer('/deep-link')
+		expectTab('/deep-link')
 	})
 
-	test('saved HTTPS preference leaves credentials visible and opens the app inside the desktop', async () => {
+	test('saved HTTPS preference leaves credentials visible and opens the app', async () => {
 		setAlwaysOpenHttpsRequiredApps(true)
 		await launch()
 		expect(checkboxes()).toHaveLength(1)
 		expect(dialog()?.textContent).toContain('default-credentials.username')
 		expect(dialog()?.textContent).not.toContain('app-requires-https-dialog-description')
 		await clickButton('app-requires-https-dialog-action')
-		expectViewer('/app/')
+		expectTab('/app/')
 		expect(getAlwaysOpenHttpsRequiredApps()).toBe(true)
 	})
 
@@ -200,7 +210,21 @@ describe('app launch dialog', () => {
 		setAlwaysOpenHttpsRequiredApps(true)
 		await launch()
 		expect(dialog()).toBeNull()
-		expectViewer('/app/')
+		expectTab('/app/')
+	})
+
+	test('opens in a window inside Titan only for the owner and only when chosen for the app', async () => {
+		fixtures.app.credentials.showBeforeOpen = false
+		fixtures.app.requiresHttps = false
+		fixtures.openInViewer = ['demo']
+		await launch({path: '/deep-link'})
+		expectViewer('/deep-link')
+		expect(fixtures.trackOpen).toHaveBeenCalledExactlyOnceWith({appId: 'demo'})
+
+		// Members always get a browser tab
+		fixtures.role = 'member'
+		await launch({path: '/deep-link'})
+		expectTab('/deep-link')
 	})
 
 	test('widget launches skip credentials but retain HTTPS guidance and their deep link', async () => {
@@ -208,7 +232,7 @@ describe('app launch dialog', () => {
 		expect(dialog()?.textContent).not.toContain('default-credentials.username')
 		expect(dialog()?.textContent).toContain('app-requires-https-dialog-description')
 		await clickButton('app-requires-https-dialog-action')
-		expectViewer('/widget')
+		expectTab('/widget')
 	})
 
 	test('credentials preference is independent and does not remove the current credentials', async () => {
