@@ -1,6 +1,6 @@
 name: Checks
 # Typecheck, unit tests and lint for umbreld and the web interface. The image build and boot test
-# stay in ci.yml, which only runs on main.
+# stay in ci.yml, which runs on pushes to main and titan-0.1 and by hand, never for pull requests.
 on:
   push:
   pull_request:
