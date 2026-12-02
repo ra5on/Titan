@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 version=$(jq -er .titanVersion ../umbreld/package.json)
-# X.Y, or 0.Y.Z for a fix release (0.4.1), as release-signing.ts isTitanVersion
+# X.Y, or 0.Y.Z for a fix release (0.5.1), as release-signing.ts isTitanVersion
 [[ $version =~ ^((0|[1-9][0-9]*)\.[0-9]|0\.[1-9]\.[1-9][0-9]*)$ && $version != 0.0 ]]
 [[ -e ../ui/dist/index.html ]] || { echo 'Build the Titan web UI first.' >&2; exit 1; }
 mkdir -p build

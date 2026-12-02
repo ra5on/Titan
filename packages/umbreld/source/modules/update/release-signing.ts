@@ -578,7 +578,7 @@ export async function verifyRelease({
 // File: update.sh sha256:<hex> type:update-script
 //
 // Titan's own versions are X.Y (0.4), and in the 0.x series also 0.Y.Z for a fix release of 0.Y
-// (0.4.1). Z starts at 1, so 0.4 and 0.4.0 can't both be releases, and no part has a leading zero.
+// (0.5.1). Z starts at 1, so 0.5 and 0.5.0 can't both be releases, and no part has a leading zero.
 // Upstream umbrelOS uses SemVer from 1.0.0 on, so a three-part version is Titan's only below 1.0:
 // 2.1.1 stays upstream's. Titan 1.0 and later will need another way to tell its fix releases apart.
 export function isTitanVersion(version: string) {

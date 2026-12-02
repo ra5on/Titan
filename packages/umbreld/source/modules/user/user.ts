@@ -29,7 +29,7 @@ export type Member = {
 	viewPreferences?: Partial<ViewPreferences>
 	favorites?: string[]
 	// Which folder in the member's home plays which role (Documents, Photos, …).
-	// Missing on members from before 0.4.1 until startup moves them over.
+	// Missing on members from before 0.5 until startup moves them over.
 	homeFolders?: HomeFolders
 	// Enabled desktop widgets. Undefined means the member has never changed
 	// them and gets the defaults at read time.
@@ -686,7 +686,7 @@ export default class User {
 	}
 
 	// Which folder in the account's home plays which role, or undefined for an
-	// account from before 0.4.1 that startup hasn't moved over yet
+	// account from before 0.5 that startup hasn't moved over yet
 	async getAccountHomeFolders(userId: string): Promise<HomeFolders | undefined> {
 		if (userId === OWNER_USER_ID) return this.#store.get('homeFolders')
 		const member = await this.getMember(userId)

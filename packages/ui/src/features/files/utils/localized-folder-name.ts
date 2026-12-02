@@ -3,7 +3,7 @@ import type {TFunction} from 'i18next'
 // The folders Titan makes in every account's home, by what they are for.
 // user.get says which folder plays which role for the signed-in account: a
 // German account's are Dokumente and Fotos on disk, an account from before
-// Titan 0.4.1 that was never moved over keeps the English names, and so does
+// Titan 0.5 that was never moved over keeps the English names, and so does
 // a server that doesn't say. On screen every one reads in the UI's language.
 // Keep in sync with umbreld's modules/files/home-folder-names.ts.
 export const HOME_FOLDER_ROLES = ['downloads', 'documents', 'photos', 'videos'] as const

@@ -306,7 +306,7 @@ export default class Files {
 
 	// Give the owner the default favorites, once: the home folders, made if
 	// missing. The owner's home folders are named when the owner registers (or,
-	// for an owner from before 0.4.1, when startup moves them over), so before
+	// for an owner from before 0.5, when startup moves them over), so before
 	// that there is nothing to do yet.
 	async firstRun() {
 		const storedFolders = await this.#umbreld.user.getAccountHomeFolders(OWNER_USER_ID)

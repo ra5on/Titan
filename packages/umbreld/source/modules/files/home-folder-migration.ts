@@ -20,8 +20,8 @@ import {
 	rewriteVirtualPath,
 } from './home-folder-names.ts'
 
-// Titan 0.4.1 names the home folders on disk in the account's language. This
-// moves each account from before over once, on the first start of 0.4.1 and
+// Titan 0.5 names the home folders on disk in the account's language. This
+// moves each account from before over once, on the first start of 0.5 and
 // before Files starts: a German account's Documents becomes Dokumente and
 // Photos becomes Fotos, and every stored path into them follows. Nothing else
 // in Titan follows a rename (its watchers take a move for a deletion and drop

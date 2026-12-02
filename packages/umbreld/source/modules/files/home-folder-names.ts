@@ -3,7 +3,7 @@ import {OWNER_USER_ID} from '../user/constants.ts'
 // The folders Titan makes in every account's home, by what they are for. Each
 // account stores which folder on disk plays which role (`homeFolders`), named
 // in the account's language when the account was made: a German account has
-// Dokumente and Fotos. Accounts from before 0.4.1 that were never moved over
+// Dokumente and Fotos. Accounts from before 0.5 that were never moved over
 // keep the English names. Everything that means "the account's Photos folder"
 // asks for the role, never for a fixed name.
 // Keep in sync with packages/ui/src/features/files/utils/localized-folder-name.ts.
@@ -13,7 +13,7 @@ export const HOME_FOLDER_ROLES = ['downloads', 'documents', 'photos', 'videos'] 
 export type HomeFolderRole = (typeof HOME_FOLDER_ROLES)[number]
 export type HomeFolders = Record<HomeFolderRole, string>
 
-// The names every home folder had before 0.4.1, and still has in English
+// The names every home folder had before 0.5, and still has in English
 export const legacyHomeFolderNames: Readonly<HomeFolders> = Object.freeze({
 	downloads: 'Downloads',
 	documents: 'Documents',
