@@ -2,7 +2,7 @@
 	"name": "umbreld",
 	"type": "module",
 	"version": "2.1.0-beta.2",
-	"titanVersion": "0.5",
+	"titanVersion": "0.6",
 	"main": "./source/index.ts",
 	"bin": "./umbreld",
 	"license": "PolyForm Noncommercial License 1.0.0",
