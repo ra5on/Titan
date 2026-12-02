@@ -73,7 +73,7 @@ if [[ "${RELEASE_TAG:-}" == "${version}" && ! -f "${release_notes}" ]]; then
     exit 1
 fi
 if [[ ! "${name}" =~ ^[^[:space:]] ]]; then
-    echo "umbreld's versionName isn't a name devices can show: ${name}" >&2
+    echo "Titan's release name isn't a name devices can show: ${name}" >&2
     exit 1
 fi
 # The image index's digest, like ghcr.io/getumbrel/umbrelos@sha256:<hex>, covers every platform's image

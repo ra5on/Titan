@@ -186,8 +186,10 @@ export type UmbreldOptions = {
 }
 
 export default class Umbreld {
+	// The umbrelOS version Titan is based on, which app manifests and migrations are checked against
 	version: string = packageJson.version
-	versionName: string = packageJson.versionName
+	// What devices and clients call the installed system
+	versionName: string = `Titan ${packageJson.titanVersion}`
 	releaseVersion: string = packageJson.titanVersion
 	developmentMode: boolean
 	dataDirectory: string
