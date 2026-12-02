@@ -43,7 +43,6 @@ import {
 import {appPath} from '@/constants/app-store'
 import {lightboxButtonClass} from '@/features/photos/components/viewer/lightbox-button'
 import {cn} from '@/lib/utils'
-import {WHATS_NEW_VERSION_NAME} from '@/routes/whats-new'
 import {trpcReact} from '@/trpc/trpc'
 import {useDialogOpenProps} from '@/utils/dialog'
 import {tw} from '@/utils/tw'
@@ -232,6 +231,8 @@ const FEATURES: Feature[] = [
 export default function WhatsNewModal() {
 	const {t} = useTranslation()
 	const dialogProps = useDialogOpenProps('whats-new')
+	// The installed Titan release, like Titan 0.6
+	const releaseName = trpcReact.system.version.useQuery().data?.releaseName ?? 'Titan'
 
 	const [api, setApi] = useState<CarouselApi>()
 	const {activeIndex: currentIndex, canScrollPrev, canScrollNext} = useCarouselSnaps(api)
@@ -359,7 +360,7 @@ export default function WhatsNewModal() {
 					}}
 					onInteractOutside={(e) => e.preventDefault()}
 				>
-					<DialogTitle className='sr-only'>{t('whats-new.title', {version: WHATS_NEW_VERSION_NAME})}</DialogTitle>
+					<DialogTitle className='sr-only'>{t('whats-new.title', {version: releaseName})}</DialogTitle>
 
 					{/* Bleeds to the dialog's edges, the media curving with its corners. The media takes the height
 					    the text and buttons leave, up to 4:3 (75cqw), so a short window crops it rather than
