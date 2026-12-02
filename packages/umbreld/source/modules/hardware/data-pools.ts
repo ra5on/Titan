@@ -9,7 +9,23 @@ import pRetry from 'p-retry'
 import type Umbreld from '../../index.ts'
 import type {StorageDevice} from './internal-storage.ts'
 
-export type DataPool = {id: string; name: string; devices: [string, string]}
+// A pool on one disk, without redundancy, or a mirror of two (RAID 1)
+export type DataPoolLayout = 'single' | 'mirror'
+export type DataPool = {id: string; name: string; layout: DataPoolLayout; devices: string[]}
+// Pools stored by Titan 0.3 to 0.5 are all two-disk mirrors without a layout
+export type StoredDataPool = Omit<DataPool, 'layout'> & {layout?: DataPoolLayout}
+
+export function normalizeStoredPools(pools: readonly StoredDataPool[]): DataPool[] {
+	return pools.map((pool) => ({...pool, layout: pool.layout ?? 'mirror'}))
+}
+
+// The number of disks each layout takes
+export function assertPoolLayout(layout: DataPoolLayout, devices: readonly string[]) {
+	const expected = layout === 'single' ? 1 : 2
+	if (devices.length !== expected || new Set(devices).size !== devices.length) {
+		throw new Error('[data-pool-layout-invalid]')
+	}
+}
 
 export const dataPoolMountPrefix = 'titan-raid-'
 export const dataPoolPathPattern = /^\/External\/(titan-raid-([a-f0-9-]{36}))(?:\/|$)/
@@ -76,6 +92,96 @@ export function describeMirror(status: ZpoolPoolStatus, devices: readonly string
 	}
 }
 
+// A single-disk pool gains its second disk in two steps: the disk is reserved in the store, then attached.
+// After a crash between them, the pool's status tells which happened: an attached disk makes it a mirror,
+// otherwise the reservation is dropped. Returns the corrected pool, or undefined if nothing changes.
+export function reconcileMirrorAddition(pool: DataPool, status: ZpoolPoolStatus): DataPool | undefined {
+	if (pool.layout !== 'single' || pool.devices.length !== 2) return undefined
+	const [first, added] = pool.devices
+	const leaves = Object.values(status.vdevs).filter(({vdev_type}) => vdev_type === 'disk')
+	if (leaves.some(({path}) => memberOf(path, [added]))) return {...pool, layout: 'mirror'}
+	return {...pool, devices: [first]}
+}
+
+// What lsblk and sysfs show of a disk and its partitions
+export type DiskProbe = {
+	kname: string
+	type: string
+	ro: boolean
+	size: number
+	fstype?: string | null
+	label?: string | null
+	mountpoints: Array<string | null>
+	holders: string[]
+	children?: DiskProbe[]
+}
+export type DiskContent = {name: string; fstype: string | null; label: string | null; size: number}
+export type DiskInUseReason = 'unreadable' | 'mounted' | 'holders' | 'imported-pool'
+export type DiskInspection =
+	| {status: 'free'; contents: DiskContent[]}
+	| {status: 'has-data'; contents: DiskContent[]; leftoverPool?: string}
+	| {status: 'in-use'; reason: DiskInUseReason; contents: DiskContent[]}
+
+// Whether a disk that is neither a system drive nor a member of a RAID can hold a new pool as it is, holds
+// data that has to be deleted first, or is in use by something else and must be left alone
+export function classifyDisk({
+	disk,
+	device,
+	signatures,
+	importedPools,
+	knownPools,
+}: {
+	disk: DiskProbe | undefined
+	// The kernel name the disk's stable ID resolves to
+	device: string
+	// What wipefs finds on the whole disk
+	signatures: readonly string[]
+	importedPools: ReadonlySet<string>
+	knownPools: ReadonlySet<string>
+}): DiskInspection {
+	if (!disk || disk.kname !== device || disk.type !== 'disk' || disk.ro) {
+		return {status: 'in-use', reason: 'unreadable', contents: []}
+	}
+	const parts = disk.children ?? []
+	const contents: DiskContent[] = parts.length
+		? parts.map(({kname, fstype, label, size}) => ({name: kname, fstype: fstype ?? null, label: label ?? null, size}))
+		: disk.fstype || signatures.length
+			? [{name: disk.kname, fstype: disk.fstype ?? signatures[0] ?? null, label: disk.label ?? null, size: disk.size}]
+			: []
+	const all = [disk, ...parts]
+	if (all.some(({mountpoints}) => mountpoints.some(Boolean))) return {status: 'in-use', reason: 'mounted', contents}
+	if (all.some(({holders}) => holders.length > 0)) return {status: 'in-use', reason: 'holders', contents}
+	let leftoverPool: string | undefined
+	for (const {fstype, label} of all) {
+		if (fstype !== 'zfs_member' || !label) continue
+		// What is left of a Titan pool that Titan no longer knows may be cleared even when ZFS imported it
+		if (label.startsWith('titan-data-') && !knownPools.has(label)) leftoverPool = label
+		else if (importedPools.has(label)) return {status: 'in-use', reason: 'imported-pool', contents}
+	}
+	if (contents.length === 0) return {status: 'free', contents}
+	return {status: 'has-data', contents, ...(leftoverPool && {leftoverPool})}
+}
+
+// A disk as the pools see it. System drives and RAID members are never touched.
+export type DiskEntry = {
+	id: string
+	device: string
+	name: string
+	model: string
+	serial: string
+	size: number
+	type: StorageDevice['type']
+} & ({status: 'excluded'; reason: 'system' | 'main-raid' | 'data-pool'} | DiskInspection)
+
+// Why a disk can't be prepared for pools, or undefined if it can. The owner confirms by typing its serial.
+export function prepareDiskRefusal(entry: DiskEntry | undefined, serial: string) {
+	if (!entry) return '[data-pool-disks-unavailable]'
+	if (entry.status === 'excluded') return '[data-pool-disk-protected]'
+	if (entry.status === 'in-use') return '[data-pool-disk-in-use]'
+	if (!entry.serial.trim() || serial.trim() !== entry.serial.trim()) return '[data-pool-serial-mismatch]'
+	return undefined
+}
+
 function poolName({id}: DataPool) {
 	return `titan-data-${id}`
 }
@@ -100,27 +206,45 @@ async function readZfsMounts() {
 	return mounts
 }
 
-async function isUnusedDisk(device: StorageDevice) {
-	const expectedPath = `/dev/${device.device}`
-	const diskPath = join(diskDirectory, device.id!)
-	if ((await fse.realpath(diskPath)) !== expectedPath) return false
-	const {stdout} = await $`lsblk --json --output KNAME,TYPE,RO,MOUNTPOINTS --tree ${diskPath}`
-	const {blockdevices} = JSON.parse(stdout) as {
-		blockdevices: Array<{
-			kname: string
-			type: string
-			ro: boolean
-			mountpoints: Array<string | null>
-			children?: object[]
-		}>
+type LsblkDevice = Omit<DiskProbe, 'holders' | 'children' | 'size'> & {size: number | string; children?: LsblkDevice[]}
+
+async function readHolders(kname: string) {
+	return fse.readdir(`/sys/class/block/${kname}/holders`).catch(() => [])
+}
+
+async function readImportedPools() {
+	const result = await $({reject: false, timeout: 15_000})`zpool list -H -o name`
+	return new Set(result.exitCode === 0 ? result.stdout.split('\n').filter(Boolean) : [])
+}
+
+// Look at a disk without writing to it. lsblk answers from the udev database, and wipefs only reads.
+async function inspectDisk(
+	device: StorageDevice & {id: string},
+	pools: {importedPools: ReadonlySet<string>; knownPools: ReadonlySet<string>},
+): Promise<DiskInspection> {
+	const diskPath = join(diskDirectory, device.id)
+	if ((await fse.realpath(diskPath)) !== `/dev/${device.device}`) {
+		return {status: 'in-use', reason: 'unreadable', contents: []}
 	}
-	const [disk] = blockdevices
-	if (blockdevices.length !== 1 || !disk || disk.kname !== device.device || disk.type !== 'disk' || disk.ro)
-		return false
-	if (disk.children?.length || disk.mountpoints.some(Boolean)) return false
-	if ((await fse.readdir(`/sys/class/block/${device.device}/holders`)).length) return false
+	const {stdout} = await $`lsblk --json --bytes --output KNAME,TYPE,RO,SIZE,FSTYPE,LABEL,MOUNTPOINTS --tree ${diskPath}`
+	const {blockdevices} = JSON.parse(stdout) as {blockdevices: LsblkDevice[]}
+	const probe = async ({children, size, ...rest}: LsblkDevice): Promise<DiskProbe> => ({
+		...rest,
+		size: Number(size) || 0,
+		holders: await readHolders(rest.kname),
+		...(children?.length && {children: await Promise.all(children.map(probe))}),
+	})
+	const disk = blockdevices.length === 1 ? await probe(blockdevices[0]) : undefined
 	const {stdout: signatures} = await $`wipefs --no-act --noheadings --output TYPE ${diskPath}`
-	return signatures.trim() === ''
+	return classifyDisk({
+		disk,
+		device: device.device,
+		signatures: signatures
+			.split('\n')
+			.map((line) => line.trim())
+			.filter(Boolean),
+		...pools,
+	})
 }
 
 export default class DataPools {
@@ -136,24 +260,92 @@ export default class DataPools {
 	}
 
 	async #pools() {
-		return (await this.#umbreld.store.get('dataPools')) ?? []
+		return normalizeStoredPools((await this.#umbreld.store.get('dataPools')) ?? [])
+	}
+
+	// Write the layout of pools stored before pools had one
+	async #migrateStoredPools() {
+		const stored = (await this.#umbreld.store.get('dataPools')) ?? []
+		if (stored.every(({layout}) => layout)) return
+		await this.#umbreld.store.set('dataPools', normalizeStoredPools(stored))
+		this.#logger.log('Recorded the layout of existing data pools')
 	}
 
 	async memberIds() {
 		return new Set((await this.#pools()).flatMap(({devices}) => devices))
 	}
 
-	async availableDevices() {
-		const reserved = await this.memberIds()
+	// Every internal disk with what the pools may do with it
+	async #disks(): Promise<DiskEntry[]> {
+		const pools = await this.#pools()
+		const poolMembers = new Set(pools.flatMap(({devices}) => devices))
+		const raid = this.#umbreld.hardware.raid.configStore
+		const raidMembers = new Set<string>([
+			...(((await raid.get('raid.devices')) ?? []) as string[]),
+			...(((await raid.get('raid.accelerator.devices')) ?? []) as string[]),
+		])
+		const known = {importedPools: await readImportedPools(), knownPools: new Set(pools.map(poolName))}
 		const devices = await this.#umbreld.hardware.internalStorage.getDevices({readSmart: false})
-		const candidates = devices.filter(
-			(device): device is StorageDevice & {id: string} =>
-				!!device.id && device.isSystemDrive === false && !reserved.has(device.id) && device.size >= 1024 ** 3,
+		const entries = await Promise.all(
+			devices.map(async (device): Promise<DiskEntry | undefined> => {
+				if (!device.id || device.size < 1024 ** 3) return undefined
+				const {id, name, model, serial, size, type} = device
+				const base = {id, device: device.device, name, model, serial, size, type}
+				if (device.isSystemDrive !== false) return {...base, status: 'excluded', reason: 'system'}
+				if (raidMembers.has(id)) return {...base, status: 'excluded', reason: 'main-raid'}
+				if (poolMembers.has(id)) return {...base, status: 'excluded', reason: 'data-pool'}
+				const inspection = await inspectDisk({...device, id}, known).catch(
+					(): DiskInspection => ({status: 'in-use', reason: 'unreadable', contents: []}),
+				)
+				return {...base, ...inspection}
+			}),
 		)
-		const checked = await Promise.all(
-			candidates.map(async (device) => ((await isUnusedDisk(device).catch(() => false)) ? device : undefined)),
+		return entries.filter((entry) => entry !== undefined)
+	}
+
+	async #isFree(device: StorageDevice & {id: string}) {
+		const pools = await this.#pools()
+		const known = {importedPools: await readImportedPools(), knownPools: new Set(pools.map(poolName))}
+		return (await inspectDisk(device, known).catch(() => undefined))?.status === 'free'
+	}
+
+	// Internal disks that aren't system drives or RAID members: free ones, ones with data that can be
+	// cleared for pools, and ones in use elsewhere
+	async candidateDisks() {
+		return (await this.#disks()).flatMap((entry) => (entry.status === 'excluded' ? [] : [entry]))
+	}
+
+	async availableDevices() {
+		const free = new Set((await this.#disks()).flatMap(({id, status}) => (status === 'free' ? [id] : [])))
+		const devices = await this.#umbreld.hardware.internalStorage.getDevices({readSmart: false})
+		return devices.filter((device): device is StorageDevice & {id: string} => !!device.id && free.has(device.id))
+	}
+
+	// Delete everything on a disk with data so it can hold a pool. The owner confirms by typing its serial.
+	async prepareDisk(id: string, serial: string) {
+		return this.#umbreld.hardware.raid.withAdditionalPoolMutation('additional RAID pool disk cleanup', () =>
+			this.#queue.add(async () => {
+				const entry = (await this.#disks()).find((disk) => disk.id === id)
+				const refusal = prepareDiskRefusal(entry, serial)
+				if (refusal) throw new Error(refusal)
+				if (entry?.status !== 'has-data') return true
+				const disk = join(diskDirectory, id)
+				// ZFS may have imported a forgotten Titan pool on its own. Release it before clearing its disk.
+				const pool = entry.leftoverPool
+				if (pool && (await $({reject: false, timeout: 15_000})`zpool list -H -o name ${pool}`).exitCode === 0) {
+					await $({timeout: 60_000})`zpool export -f ${pool}`
+				}
+				for (const {name, fstype} of entry.contents) {
+					const path = name === entry.device ? disk : `/dev/${name}`
+					if (fstype === 'zfs_member') await $({reject: false})`zpool labelclear -f ${path}`
+					if (path !== disk) await $`wipefs --all ${path}`
+				}
+				await $`wipefs --all ${disk}`
+				await $({reject: false, timeout: 30_000})`udevadm settle`
+				this.#logger.log(`Cleared disk ${id} for data pools`)
+				return true
+			}),
 		)
-		return checked.filter((device) => device !== undefined)
 	}
 
 	// Disks that only hold what is left of a data pool Titan no longer knows, such as a pool
@@ -255,6 +447,7 @@ export default class DataPools {
 	}
 
 	async start() {
+		await this.#migrateStoredPools().catch((error) => this.#logger.error('Could not migrate the data pools', error))
 		const mountPools = () =>
 			this.#queue.add(async () => {
 				const results = await Promise.all(
@@ -265,6 +458,7 @@ export default class DataPools {
 						}),
 					),
 				)
+				await this.#finishMirrorAdditions()
 				return results.some(Boolean)
 			})
 		await mountPools()
@@ -333,6 +527,21 @@ export default class DataPools {
 		})
 	}
 
+	// Settle a mirror addition that was interrupted, once the pool's status can tell how far it got
+	async #finishMirrorAdditions() {
+		for (const pool of await this.#pools()) {
+			if (pool.layout !== 'single' || pool.devices.length !== 2) continue
+			const status = await this.#status(pool).catch(() => undefined)
+			const settled = status && reconcileMirrorAddition(pool, status)
+			if (!settled) continue
+			await this.#umbreld.store.set(
+				'dataPools',
+				(await this.#pools()).map((candidate) => (candidate.id === pool.id ? settled : candidate)),
+			)
+			this.#logger.log(`Finished the interrupted mirror addition of ${poolName(pool)} as ${settled.layout}`)
+		}
+	}
+
 	async #status(pool: DataPool) {
 		const result = await $({
 			reject: false,
@@ -342,24 +551,25 @@ export default class DataPools {
 		return (JSON.parse(result.stdout) as {pools?: Record<string, ZpoolPoolStatus>}).pools?.[poolName(pool)]
 	}
 
-	async create(name: string, devices: [string, string]) {
+	async create(name: string, layout: DataPoolLayout, devices: string[]) {
+		assertPoolLayout(layout, devices)
 		return this.#umbreld.hardware.raid.withAdditionalPoolMutation('additional RAID pool creation', () =>
 			this.#queue.add(async () => {
 				const pools = await this.#pools()
 				if (pools.some((pool) => pool.name.toLowerCase() === name.toLowerCase()))
 					throw new Error('[data-pool-name-in-use]')
 				const eligible = new Map((await this.availableDevices()).map((device) => [device.id, device]))
-				const first = eligible.get(devices[0])
-				const second = eligible.get(devices[1])
-				if (!first || !second || first.device === second.device) throw new Error('[data-pool-disks-unavailable]')
+				const disks = devices.map((id) => eligible.get(id))
+				if (disks.some((disk) => !disk) || new Set(disks.map((disk) => disk?.device)).size !== disks.length)
+					throw new Error('[data-pool-disks-unavailable]')
 
-				const pool = {id: randomUUID(), name, devices}
+				const pool: DataPool = {id: randomUUID(), name, layout, devices}
 				await this.#umbreld.store.set('dataPools', [...pools, pool])
 				try {
-					if (!(await isUnusedDisk(first)) || !(await isUnusedDisk(second)))
-						throw new Error('[data-pool-disks-unavailable]')
+					for (const disk of disks) if (!(await this.#isFree(disk!))) throw new Error('[data-pool-disks-unavailable]')
 					const paths = devices.map((device) => join(diskDirectory, device))
-					await $`zpool create -o cachefile=none -o failmode=continue -o ashift=12 -O compression=lz4 -m legacy ${poolName(pool)} mirror ${paths}`
+					const vdev = layout === 'mirror' ? ['mirror', ...paths] : paths
+					await $`zpool create -o cachefile=none -o failmode=continue -o ashift=12 -O compression=lz4 -m legacy ${poolName(pool)} ${vdev}`
 				} catch (error) {
 					const result = await $({reject: false})`zpool list -H -o name ${poolName(pool)}`
 					if (result.exitCode !== 0) await this.#umbreld.store.set('dataPools', pools)
@@ -408,6 +618,8 @@ export default class DataPools {
 				const pools = await this.#pools()
 				const pool = pools.find((candidate) => candidate.id === id)
 				if (!pool) throw new Error('[data-pool-not-found]')
+				// A single disk has nothing to rebuild from
+				if (pool.layout !== 'mirror') throw new Error('[data-pool-not-degraded]')
 				const status = await this.#status(pool)
 				if (!status) throw new Error('[data-pool-unavailable]')
 				const mirror = describeMirror(status, pool.devices)
@@ -417,10 +629,10 @@ export default class DataPools {
 				const [failedDevice] = mirror.failedDevices
 				const [failedVdev] = mirror.failedVdevs
 				const replacement = (await this.availableDevices()).find((device) => device.id === newDevice)
-				if (!replacement || !(await isUnusedDisk(replacement))) throw new Error('[data-pool-disks-unavailable]')
+				if (!replacement || !(await this.#isFree(replacement))) throw new Error('[data-pool-disks-unavailable]')
 
 				// Reserve the new disk before ZFS writes to it, like a new pool
-				const devices = pool.devices.map((device) => (device === failedDevice ? newDevice : device)) as [string, string]
+				const devices = pool.devices.map((device) => (device === failedDevice ? newDevice : device))
 				await this.#umbreld.store.set(
 					'dataPools',
 					pools.map((candidate) => (candidate.id === id ? {...candidate, devices} : candidate)),
@@ -436,6 +648,52 @@ export default class DataPools {
 					throw error
 				}
 				this.#logger.log(`Replacing ${failedDevice} with ${newDevice} in ${poolName(pool)}`)
+				return true
+			}),
+		)
+	}
+
+	// Turn a healthy single-disk pool into a mirror by attaching a free disk at least as large
+	async addMirror(id: string, newDevice: string) {
+		return this.#umbreld.hardware.raid.withAdditionalPoolMutation('additional RAID pool mirror addition', () =>
+			this.#queue.add(async () => {
+				const pools = await this.#pools()
+				const pool = pools.find((candidate) => candidate.id === id)
+				if (!pool) throw new Error('[data-pool-not-found]')
+				if (pool.layout !== 'single' || pool.devices.length !== 1) throw new Error('[data-pool-not-single]')
+				const status = await this.#status(pool)
+				if (!status || status.state !== 'ONLINE') throw new Error('[data-pool-unavailable]')
+				if (describeMirror(status, pool.devices).rebuilding) throw new Error('[data-pool-rebuild-in-progress]')
+				const [existing] = pool.devices
+				const leaf = Object.values(status.vdevs).find(
+					({vdev_type, path}) => vdev_type === 'disk' && memberOf(path, [existing]),
+				)
+				if (!leaf?.path) throw new Error('[data-pool-unavailable]')
+				const free = await this.availableDevices()
+				const addition = free.find((device) => device.id === newDevice)
+				if (!addition || !(await this.#isFree(addition))) throw new Error('[data-pool-disks-unavailable]')
+				const current = (await this.#umbreld.hardware.internalStorage.getDevices({readSmart: false})).find(
+					(device) => device.id === existing,
+				)
+				if (!current || addition.size < current.size) throw new Error('[data-pool-disk-too-small]')
+
+				// Reserve the new disk before ZFS writes to it. The pool only becomes a mirror once it is attached.
+				const reserve = (devices: string[], layout: DataPoolLayout) =>
+					this.#umbreld.store.set(
+						'dataPools',
+						pools.map((candidate) => (candidate.id === id ? {...candidate, layout, devices} : candidate)),
+					)
+				await reserve([existing, newDevice], 'single')
+				try {
+					await $({timeout: 60_000})`zpool attach ${poolName(pool)} ${leaf.path} ${join(diskDirectory, newDevice)}`
+				} catch (error) {
+					const after = await this.#status(pool).catch(() => undefined)
+					const attached = after && Object.values(after.vdevs).some(({path}) => memberOf(path, [newDevice]))
+					await reserve(attached ? [existing, newDevice] : [existing], attached ? 'mirror' : 'single')
+					throw error
+				}
+				await reserve([existing, newDevice], 'mirror')
+				this.#logger.log(`Added ${newDevice} as a mirror of ${existing} in ${poolName(pool)}`)
 				return true
 			}),
 		)

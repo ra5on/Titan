@@ -12,18 +12,35 @@ const dataPools = router({
 	list: privateProcedure.query(async ({ctx}) => ctx.umbreld.hardware.dataPools.list()),
 	mountedLocations: privateProcedure.query(async ({ctx}) => ctx.umbreld.hardware.dataPools.mountedLocations()),
 	availableDevices: privateProcedure.query(async ({ctx}) => ctx.umbreld.hardware.dataPools.availableDevices()),
+	// Every internal disk a pool could use: free, with data that has to be cleared first, or in use elsewhere
+	candidateDisks: privateProcedure.query(async ({ctx}) => ctx.umbreld.hardware.dataPools.candidateDisks()),
 	create: privateProcedure
 		.input(
 			z.object({
 				name: z.string().trim().min(1).max(48),
-				devices: z.tuple([z.string(), z.string()]),
+				// One disk without redundancy, or a mirror of two. Clients from before layouts send two disks.
+				layout: z.enum(['single', 'mirror']).optional(),
+				devices: z.array(z.string().min(1)).min(1).max(2),
 				confirmed: z.literal(true),
 			}),
 		)
-		.mutation(async ({ctx, input}) => ctx.umbreld.hardware.dataPools.create(input.name, input.devices)),
+		.mutation(async ({ctx, input}) =>
+			ctx.umbreld.hardware.dataPools.create(
+				input.name,
+				input.layout ?? (input.devices.length === 1 ? 'single' : 'mirror'),
+				input.devices,
+			),
+		),
 	replaceDevice: privateProcedure
 		.input(z.object({id: z.string().uuid(), device: z.string().min(1), confirmed: z.literal(true)}))
 		.mutation(async ({ctx, input}) => ctx.umbreld.hardware.dataPools.replaceDevice(input.id, input.device)),
+	addMirror: privateProcedure
+		.input(z.object({id: z.string().uuid(), device: z.string().min(1), confirmed: z.literal(true)}))
+		.mutation(async ({ctx, input}) => ctx.umbreld.hardware.dataPools.addMirror(input.id, input.device)),
+	// Deletes everything on a disk so it can hold a pool. The owner types the disk's serial to confirm.
+	prepareDisk: privateProcedure
+		.input(z.object({id: z.string().min(1), serial: z.string(), confirmed: z.literal(true)}))
+		.mutation(async ({ctx, input}) => ctx.umbreld.hardware.dataPools.prepareDisk(input.id, input.serial)),
 	leftoverDisks: privateProcedure.query(async ({ctx}) => ctx.umbreld.hardware.dataPools.leftoverDisks()),
 	wipeLeftoverDisk: privateProcedure
 		.input(z.object({id: z.string().min(1), confirmed: z.literal(true)}))

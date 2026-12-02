@@ -99,6 +99,7 @@ export type PoolMutation =
 	| 'additional RAID pool deletion'
 	| 'additional RAID pool scrub'
 	| 'additional RAID pool disk cleanup'
+	| 'additional RAID pool mirror addition'
 	| 'RAID device addition'
 	| 'RAID mirror addition'
 	| 'RAID accelerator addition'
@@ -544,7 +545,8 @@ export default class Raid {
 			| 'additional RAID pool disk replacement'
 			| 'additional RAID pool deletion'
 			| 'additional RAID pool scrub'
-			| 'additional RAID pool disk cleanup',
+			| 'additional RAID pool disk cleanup'
+			| 'additional RAID pool mirror addition',
 		job: () => Promise<T>,
 	) {
 		return this.#withPoolMutation(mutation, job)

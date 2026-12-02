@@ -15,7 +15,7 @@ import AppStore from './modules/apps/app-store.ts'
 import Apps from './modules/apps/apps.ts'
 import Files from './modules/files/files.ts'
 import Hardware from './modules/hardware/hardware.ts'
-import type {DataPool} from './modules/hardware/data-pools.ts'
+import type {StoredDataPool} from './modules/hardware/data-pools.ts'
 import Notifications from './modules/notifications/notifications.ts'
 import EventBus from './modules/event-bus/event-bus.ts'
 import Dbus from './modules/dbus/dbus.ts'
@@ -55,7 +55,7 @@ type StoreSchema = {
 		sharedWith: 'all' | string[]
 	}[]
 	appRepositories: string[]
-	dataPools?: DataPool[]
+	dataPools?: StoredDataPool[]
 	// The problem last reported per data pool, and when each pool's last scrub started
 	dataPoolAlerts?: Record<string, string>
 	dataPoolScrubs?: Record<string, number>
