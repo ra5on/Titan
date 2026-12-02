@@ -81,6 +81,10 @@ type StoreSchema = {
 	// named in the owner's language. Missing until startup has moved the owner
 	// over, which then means the English names.
 	homeFolders?: HomeFolders
+	// Home folder renames umbrel.yaml already follows but other files (apps'
+	// and machines' settings, trash records, Photos' database) may not yet;
+	// finished on the next start (see modules/files/home-folder-migration.ts)
+	pendingHomeFolderRewrites?: {from: string; to: string}[]
 	// Active members and permanent tombstones for deleted member ids. Member ids
 	// are security identities used by sessions, paths, and shares, so they must
 	// never be assigned to a different account after deletion.

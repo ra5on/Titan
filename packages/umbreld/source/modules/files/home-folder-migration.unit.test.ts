@@ -10,6 +10,7 @@ import type Umbreld from '../../index.ts'
 import FileStore from '../utilities/file-store.ts'
 import {
 	PHOTOS_SOURCES_TABLE_SQL,
+	STALE_TRASH_CLAIM_MS,
 	SELECT_SCOPE_PATHS_SQL,
 	type ScopePathsDatabase,
 	UPDATE_SCOPE_PATHS_SQL,
@@ -22,6 +23,7 @@ import {
 	rewriteMachineDefinitions,
 	rewritePhotosScopePaths,
 	rewriteStorePaths,
+	replaceFile,
 	rewriteTrashMeta,
 } from './home-folder-migration.ts'
 import {legacyHomeFolderNames} from './home-folder-names.ts'
@@ -42,17 +44,26 @@ afterEach(async () => {
 
 describe('decideHomeFolder()', () => {
 	test('renames the English folder, adopts or makes the new one, and never replaces one', () => {
-		expect(decideHomeFolder({legacyExists: true, targetExists: false})).toBe('rename')
-		expect(decideHomeFolder({legacyExists: true, targetExists: true})).toBe('conflict')
-		expect(decideHomeFolder({legacyExists: false, targetExists: true})).toBe('adopt')
-		expect(decideHomeFolder({legacyExists: false, targetExists: false})).toBe('create')
+		expect(decideHomeFolder({legacy: 'directory', target: 'none'})).toBe('rename')
+		expect(decideHomeFolder({legacy: 'directory', target: 'directory'})).toBe('keep')
+		expect(decideHomeFolder({legacy: 'directory', target: 'other'})).toBe('keep')
+		expect(decideHomeFolder({legacy: 'none', target: 'directory'})).toBe('adopt')
+		expect(decideHomeFolder({legacy: 'none', target: 'none'})).toBe('create')
+	})
+
+	test('never moves or makes anything over what isn’t a real folder', () => {
+		// A symlinked or file Documents keeps its role, and nothing is made beside it
+		expect(decideHomeFolder({legacy: 'other', target: 'none'})).toBe('keep')
+		expect(decideHomeFolder({legacy: 'other', target: 'directory'})).toBe('keep')
+		// A file or symlink Dokumente is not adopted
+		expect(decideHomeFolder({legacy: 'none', target: 'other'})).toBe('keep')
 	})
 })
 
 describe('planHomeFolders()', () => {
 	test('renames Documents and Photos of a German account', () => {
 		const existing = new Set(['Documents', 'Photos', 'Videos', 'Downloads'])
-		const {folders, steps} = planHomeFolders('de', (name) => existing.has(name))
+		const {folders, steps} = planHomeFolders('de', (name) => (existing.has(name) ? 'directory' : 'none'))
 		expect(folders).toStrictEqual(german)
 		expect(steps).toStrictEqual([
 			{role: 'documents', decision: 'rename', from: 'Documents', to: 'Dokumente'},
@@ -67,24 +78,33 @@ describe('planHomeFolders()', () => {
 
 	test("keeps the English folder for a role whose German name is the user's own folder", () => {
 		const existing = new Set(['Documents', 'Dokumente', 'Photos'])
-		const {folders, steps} = planHomeFolders('de-DE', (name) => existing.has(name))
+		const {folders, steps} = planHomeFolders('de-DE', (name) => (existing.has(name) ? 'directory' : 'none'))
 		expect(folders).toStrictEqual({...german, documents: 'Documents'})
-		expect(steps.map(({decision}) => decision)).toStrictEqual(['conflict', 'rename'])
+		expect(steps.map(({decision}) => decision)).toStrictEqual(['keep', 'rename'])
 		expect(homeFolderRenames('0', steps)).toStrictEqual([{from: '/Home/Photos', to: '/Home/Fotos'}])
 	})
 
 	test('adopts folders a start stopped half way already renamed, and makes missing ones', () => {
 		const existing = new Set(['Dokumente'])
-		const {folders, steps} = planHomeFolders('de', (name) => existing.has(name))
+		const {folders, steps} = planHomeFolders('de', (name) => (existing.has(name) ? 'directory' : 'none'))
 		expect(folders).toStrictEqual(german)
 		expect(steps.map(({decision}) => decision)).toStrictEqual(['adopt', 'create'])
-		// Paths still pointing at the English names follow along
-		expect(homeFolderRenames('0', steps)).toStrictEqual(ownerRenames)
+		// Paths still pointing at the adopted folder's English name follow along; a new one has none
+		expect(homeFolderRenames('0', steps)).toStrictEqual([ownerRenames[0]])
+	})
+
+	test('keeps the English role for a Documents that is a symlink or a file', () => {
+		const {folders, steps} = planHomeFolders('de', (name) =>
+			name === 'Documents' ? 'other' : name === 'Photos' ? 'directory' : 'none',
+		)
+		expect(folders).toStrictEqual({...german, documents: 'Documents'})
+		expect(steps.map(({decision}) => decision)).toStrictEqual(['keep', 'rename'])
+		expect(homeFolderRenames('0', steps)).toStrictEqual([ownerRenames[1]])
 	})
 
 	test('leaves English accounts as they are', () => {
-		expect(planHomeFolders('en', () => true)).toStrictEqual({folders: legacyHomeFolderNames, steps: []})
-		expect(planHomeFolders(undefined, () => true).steps).toStrictEqual([])
+		expect(planHomeFolders('en', () => 'directory')).toStrictEqual({folders: legacyHomeFolderNames, steps: []})
+		expect(planHomeFolders(undefined, () => 'directory').steps).toStrictEqual([])
 	})
 })
 
@@ -173,6 +193,39 @@ describe('per-file stores', () => {
 		expect((await fse.stat(settingsPath)).mode & 0o777).toBe(0o640)
 		expect(await rewriteAppSettings(directory, ownerRenames)).toStrictEqual([])
 		expect(await rewriteAppSettings(nodePath.join(directory, 'missing'), ownerRenames)).toStrictEqual([])
+	})
+
+	test("leaves a file it can't read or parse alone and goes on with the rest", async () => {
+		const logger = {log: vi.fn(), error: vi.fn()}
+		await fse.outputFile(nodePath.join(directory, 'app-data/a-broken/settings.yml'), 'folderAccess: [:')
+		await fse.outputFile(
+			nodePath.join(directory, 'app-data/b-good/settings.yml'),
+			yaml.dump({folderAccess: [{id: 'x', sourcePath: '/Home/Documents'}]}),
+		)
+		await fse.outputFile(nodePath.join(directory, 'machines/a-broken/machine.yaml'), 'folderShares: [:')
+		await fse.outputFile(
+			nodePath.join(directory, 'machines/b-good/machine.yaml'),
+			yaml.dump({folderShares: [{path: '/Home/Photos', tag: 'p', readOnly: true}]}),
+		)
+
+		expect(await rewriteAppSettings(directory, ownerRenames, logger)).toStrictEqual(['b-good'])
+		expect(await rewriteMachineDefinitions(directory, ownerRenames, logger)).toStrictEqual(['b-good'])
+		expect(logger.error).toHaveBeenCalledTimes(2)
+		expect(await fse.readFile(nodePath.join(directory, 'app-data/a-broken/settings.yml'), 'utf8')).toBe(
+			'folderAccess: [:',
+		)
+	})
+
+	test('keeps the mode and owner of a file it rewrites', async () => {
+		const path = nodePath.join(directory, 'file.json')
+		await fse.outputFile(path, '{}', {mode: 0o604})
+		await fse.chmod(path, 0o604)
+		const before = await fse.stat(path)
+		await replaceFile(path, '{"a":1}')
+		const after = await fse.stat(path)
+		expect(await fse.readFile(path, 'utf8')).toBe('{"a":1}')
+		expect([after.mode & 0o777, after.uid, after.gid]).toStrictEqual([0o604, before.uid, before.gid])
+		expect(await fse.readdir(directory)).toStrictEqual(['file.json'])
 	})
 
 	test("rewrites machines' shared folders and install images", async () => {
@@ -279,18 +332,39 @@ describe('rewritePhotosScopePaths()', () => {
 })
 
 describe('hasTrashClaims()', () => {
-	test('finds claims inside the folder and on the folder itself', async () => {
+	test('finds claims a trash move left inside the folder and on the folder itself', async () => {
 		const documents = nodePath.join(directory, 'home/Documents')
 		await fse.ensureDir(nodePath.join(documents, 'Taxes'))
 		expect(await hasTrashClaims(documents)).toBe(false)
 
-		await fse.outputFile(nodePath.join(documents, 'Taxes/.0123.json.umbrel-trash'), '{}')
+		const manifest = nodePath.join(documents, 'Taxes/.0123.json.umbrel-trash')
+		await fse.outputJson(manifest, {version: 1, originalSystemPath: nodePath.join(documents, 'Taxes/2025.pdf')})
 		expect(await hasTrashClaims(documents)).toBe(true)
-		await fse.remove(nodePath.join(documents, 'Taxes/.0123.json.umbrel-trash'))
+		await fse.remove(manifest)
 
 		const claimId = createHash('sha256').update(documents).digest('hex').slice(0, 32)
-		await fse.outputFile(nodePath.join(directory, `home/.${claimId}.umbrel-trash`), '')
+		await fse.outputJson(nodePath.join(directory, `home/.${claimId}.json.umbrel-trash`), {
+			version: 1,
+			originalSystemPath: documents,
+		})
 		expect(await hasTrashClaims(documents)).toBe(true)
+	})
+
+	test("doesn't wait for claims that can't be finished", async () => {
+		const documents = nodePath.join(directory, 'home/Documents')
+		const logger = {log: vi.fn(), error: vi.fn()}
+		// A claim without a manifest, an unreadable manifest, and one for somewhere else
+		await fse.outputFile(nodePath.join(documents, '.abc.umbrel-trash'), 'photo')
+		await fse.outputFile(nodePath.join(documents, '.def.json.umbrel-trash'), '{')
+		await fse.outputJson(nodePath.join(documents, '.ghi.json.umbrel-trash'), {originalSystemPath: '/elsewhere/x'})
+		expect(await hasTrashClaims(documents, logger)).toBe(false)
+
+		// One older than a day
+		const stale = nodePath.join(documents, 'Old/.jkl.json.umbrel-trash')
+		await fse.outputJson(stale, {version: 1, originalSystemPath: nodePath.join(documents, 'Old/x')})
+		expect(await hasTrashClaims(documents, logger)).toBe(true)
+		expect(await hasTrashClaims(documents, logger, Date.now() + STALE_TRASH_CLAIM_MS + 60_000)).toBe(false)
+		expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('stale'))
 	})
 })
 
@@ -452,11 +526,75 @@ describe('migrateHomeFolders()', () => {
 	test('leaves an account with a trash move in progress for the next start', async () => {
 		const {umbreld, store, homeOf} = await createUmbreld()
 		await fse.outputFile(nodePath.join(homeOf('0'), 'Photos/.abc.umbrel-trash'), 'photo')
+		await fse.outputJson(nodePath.join(homeOf('0'), 'Photos/.abc.json.umbrel-trash'), {
+			version: 1,
+			originalSystemPath: nodePath.join(homeOf('0'), 'Photos/beach.jpg'),
+		})
 		await fse.ensureDir(nodePath.join(homeOf('0'), 'Documents'))
 
 		await migrateHomeFolders(umbreld)
 
 		expect(await folders(homeOf('0'))).toStrictEqual(['Documents', 'Photos'])
 		expect(await store.get('homeFolders')).toBeUndefined()
+	})
+
+	test('keeps a symlinked Documents and makes nothing beside it', async () => {
+		const {umbreld, store, homeOf} = await createUmbreld({store: {files: {favorites: ['/Home/Documents/Taxes']}}})
+		await fse.ensureDir(nodePath.join(directory, 'elsewhere'))
+		await fse.ensureDir(homeOf('0'))
+		await fse.symlink(nodePath.join(directory, 'elsewhere'), nodePath.join(homeOf('0'), 'Documents'))
+		await fse.outputFile(nodePath.join(homeOf('0'), 'Photos'), 'not a folder')
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await folders(homeOf('0'))).toStrictEqual(['Documents', 'Photos'])
+		expect(await store.get('homeFolders')).toStrictEqual({...german, documents: 'Documents', photos: 'Photos'})
+		expect(await store.get('files.favorites')).toStrictEqual(['/Home/Documents/Taxes'])
+	})
+
+	test('makes missing folders without moving any paths into them', async () => {
+		const {umbreld, store, homeOf} = await createUmbreld({store: {files: {favorites: ['/Home/Documents']}}})
+		await fse.ensureDir(homeOf('0'))
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await folders(homeOf('0'))).toStrictEqual(['Dokumente', 'Fotos'])
+		expect(await store.get('homeFolders')).toStrictEqual(german)
+		expect(await store.get('files.favorites')).toStrictEqual(['/Home/Documents'])
+	})
+
+	test("skips an account whose home can't be read", async () => {
+		const {umbreld, store, homeOf} = await createUmbreld()
+		await fse.outputFile(homeOf('0'), 'not a folder')
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await store.get('homeFolders')).toBeUndefined()
+		expect(await fse.readFile(homeOf('0'), 'utf8')).toBe('not a folder')
+	})
+
+	test('stores the role map with umbrel.yaml and keeps the other files pending until they are done', async () => {
+		const {umbreld, store, homeOf} = await createUmbreld({store: {files: {favorites: ['/Home/Photos']}}})
+		for (const name of ['Documents', 'Photos']) await fse.ensureDir(nodePath.join(homeOf('0'), name))
+		const settingsPath = nodePath.join(directory, 'app-data/immich/settings.yml')
+		await fse.outputFile(settingsPath, yaml.dump({folderAccess: [{id: 'library', sourcePath: '/Home/Photos'}]}))
+		// Photos' database can't be opened this start
+		await fse.outputFile(nodePath.join(directory, 'umbrel.db'), 'not a database')
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await store.get('homeFolders')).toStrictEqual(german)
+		expect(await store.get('files.favorites')).toStrictEqual(['/Home/Fotos'])
+		expect(await store.get('pendingHomeFolderRewrites')).toStrictEqual(ownerRenames)
+		expect((yaml.load(await fse.readFile(settingsPath, 'utf8')) as any).folderAccess[0].sourcePath).toBe('/Home/Fotos')
+
+		// The next start finishes them first
+		await fse.remove(nodePath.join(directory, 'umbrel.db'))
+		await fse.outputJson(nodePath.join(directory, 'trash-meta/a.json'), {path: '/Home/Documents/a'})
+		await migrateHomeFolders(umbreld)
+		expect(await store.get('pendingHomeFolderRewrites')).toBeUndefined()
+		expect(await fse.readJson(nodePath.join(directory, 'trash-meta/a.json'))).toStrictEqual({
+			path: '/Home/Dokumente/a',
+		})
 	})
 })

@@ -6,7 +6,7 @@ import fse from 'fs-extra'
 import yaml from 'js-yaml'
 
 import type Umbreld from '../../index.ts'
-import {writeFileDurably} from '../utilities/durable-filesystem.ts'
+import {renameDurably} from '../utilities/durable-filesystem.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import {
 	HOME_FOLDER_ROLES,
@@ -27,34 +27,38 @@ import {
 // in Titan follows a rename (its watchers take a move for a deletion and drop
 // favorites, shares and grants), so all of it has to be rewritten here.
 //
-// What is done is decided from the disk each start, and an account counts as
-// moved over only once its role map is stored, after everything succeeded. A
-// start stopped half way therefore finishes the job on the next start: a
-// folder already renamed is adopted and the (idempotent) rewrites run again.
+// What is done is decided from the disk each start. An account whose renames
+// all succeed has its role map stored together with the rewritten umbrel.yaml
+// and a list of the renames still to follow in the other files
+// (pendingHomeFolderRewrites), which is cleared once they all have; every start
+// first finishes such a list. An account whose rename fails gets its folders
+// renamed back and is tried again on the next start. A start stopped between a
+// rename and the store write finds the new name on disk and adopts it.
 
 // What becomes of one home folder of an account moving over:
 // - rename: the English folder is renamed to its new name
-// - adopt: only the new name exists (renamed by an interrupted start, or made by the user)
-// - create: neither exists, so the folder is made with its new name
-// - conflict: both exist, the new name is the user's own folder, so the English one stays
-export type HomeFolderDecision = 'rename' | 'adopt' | 'create' | 'conflict'
+// - adopt: only the new name exists, as a folder (renamed by an interrupted start, or made by the user)
+// - create: no entry of either name exists, so the folder is made with its new name
+// - keep: the English name stays the role's: the new name is taken by something
+//   of the user's own, or the English entry isn't a real folder (a symlink, a file)
+export type HomeFolderDecision = 'rename' | 'adopt' | 'create' | 'keep'
+
+// What is in the home under a name: nothing, a real folder, or anything else
+// (a symlink, even to a folder, a file, a socket)
+export type HomeEntryKind = 'none' | 'directory' | 'other'
 
 export type HomeFolderStep = {role: HomeFolderRole; decision: HomeFolderDecision; from: string; to: string}
 
-export function decideHomeFolder({
-	legacyExists,
-	targetExists,
-}: {
-	legacyExists: boolean
-	targetExists: boolean
-}): HomeFolderDecision {
-	if (legacyExists) return targetExists ? 'conflict' : 'rename'
-	return targetExists ? 'adopt' : 'create'
+export function decideHomeFolder({legacy, target}: {legacy: HomeEntryKind; target: HomeEntryKind}): HomeFolderDecision {
+	if (legacy === 'directory') return target === 'none' ? 'rename' : 'keep'
+	if (legacy === 'other') return 'keep'
+	if (target === 'directory') return 'adopt'
+	return target === 'none' ? 'create' : 'keep'
 }
 
 // The account's role map once moved over, and what to do on disk to get
-// there. `exists` tells whether a folder of that name is in the account's home.
-export function planHomeFolders(language: string | undefined, exists: (name: string) => boolean) {
+// there. `kind` tells what is in the account's home under a name.
+export function planHomeFolders(language: string | undefined, kind: (name: string) => HomeEntryKind) {
 	const wanted = defaultHomeFolderNames(language)
 	const folders: HomeFolders = {...legacyHomeFolderNames}
 	const steps: HomeFolderStep[] = []
@@ -62,22 +66,25 @@ export function planHomeFolders(language: string | undefined, exists: (name: str
 		const from = legacyHomeFolderNames[role]
 		const to = wanted[role]
 		if (to === from) continue
-		const decision = decideHomeFolder({legacyExists: exists(from), targetExists: exists(to)})
+		const decision = decideHomeFolder({legacy: kind(from), target: kind(to)})
 		steps.push({role, decision, from, to})
-		if (decision !== 'conflict') folders[role] = to
+		if (decision !== 'keep') folders[role] = to
 	}
 	return {folders, steps}
 }
 
-// The renames every stored virtual path into the account's home follows
+// The renames every stored virtual path into the account's home follows: only
+// those of folders that were renamed or adopted. A folder made new has nothing
+// pointing into it.
 export function homeFolderRenames(userId: string, steps: readonly HomeFolderStep[]): PathRename[] {
 	const home = homeRootForUser(userId)
 	return steps
-		.filter(({decision}) => decision !== 'conflict')
+		.filter(({decision}) => decision === 'rename' || decision === 'adopt')
 		.map(({from, to}) => ({from: `${home}/${from}`, to: `${home}/${to}`}))
 }
 
 type Rewrite = (path: string) => string
+type Logger = Pick<Umbreld['logger'], 'log' | 'error'>
 
 function rewriteList(list: unknown, rewrite: Rewrite) {
 	if (!Array.isArray(list)) return {value: list, changed: false}
@@ -136,10 +143,49 @@ export function rewriteStorePaths(store: Record<string, any>, renames: readonly 
 	return changed
 }
 
-// Write `data` over `path` atomically and durably, keeping its mode
-async function replaceFile(path: string, data: string) {
-	const {mode} = await fs.stat(path)
-	await writeFileDurably(path, `${path}.${process.pid}.home-folders.tmp`, data, mode & 0o777)
+// Write `data` over `path` atomically and durably, keeping its mode and owner
+export async function replaceFile(path: string, data: string) {
+	const {mode, uid, gid} = await fs.stat(path)
+	const temporaryPath = `${path}.${process.pid}.home-folders.tmp`
+	try {
+		const handle = await fs.open(temporaryPath, 'w', mode & 0o777)
+		try {
+			await handle.writeFile(data, 'utf8')
+			await handle.chmod(mode & 0o777)
+			// Only root may give a file away; as anyone else it stays theirs
+			await handle.chown(uid, gid).catch((error) => {
+				if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error
+			})
+			await handle.sync()
+		} finally {
+			await handle.close()
+		}
+		await renameDurably(temporaryPath, path)
+	} catch (error) {
+		await fse.remove(temporaryPath).catch(() => {})
+		throw error
+	}
+}
+
+// Run `rewrite` on each file, logging and leaving alone one it can't read,
+// parse or write: one broken file must not hold up the rest
+async function eachFile(paths: string[], logger: Logger | undefined, rewrite: (path: string) => Promise<boolean>) {
+	const rewritten: string[] = []
+	for (const path of paths) {
+		try {
+			if (await rewrite(path)) rewritten.push(path)
+		} catch (error) {
+			logger?.error(`Failed to move the paths in '${path}' over to the renamed home folders`, error)
+		}
+	}
+	return rewritten
+}
+
+async function readIfExists(path: string) {
+	return fs.readFile(path, 'utf8').catch((error) => {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+		throw error
+	})
 }
 
 async function directoryNames(path: string) {
@@ -152,62 +198,57 @@ async function directoryNames(path: string) {
 
 // Apps' folder settings: app-data/<app>/settings.yml customMounts[] and
 // folderAccess[] sourcePath. The Compose override made from them is made anew
-// when the app starts.
-export async function rewriteAppSettings(dataDirectory: string, renames: readonly PathRename[]) {
+// when the app starts. Returns the ids of the apps whose settings changed.
+export async function rewriteAppSettings(dataDirectory: string, renames: readonly PathRename[], logger?: Logger) {
 	const rewrite: Rewrite = (path) => rewriteVirtualPath(path, renames)
 	const appData = nodePath.join(dataDirectory, 'app-data')
-	const rewritten: string[] = []
-	for (const appId of await directoryNames(appData)) {
-		const path = nodePath.join(appData, appId, 'settings.yml')
-		const raw = await fs.readFile(path, 'utf8').catch((error) => {
-			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-			throw error
-		})
-		if (raw === undefined) continue
+	const paths = (await directoryNames(appData)).map((appId) => nodePath.join(appData, appId, 'settings.yml'))
+	const rewritten = await eachFile(paths, logger, async (path) => {
+		const raw = await readIfExists(path)
+		if (raw === undefined) return false
 		const settings = yaml.load(raw) as Record<string, unknown> | undefined
-		if (!settings || typeof settings !== 'object') continue
+		if (!settings || typeof settings !== 'object') return false
 		let changed = false
 		for (const mount of records(settings.customMounts)) changed = rewriteField(mount, 'sourcePath', rewrite) || changed
 		for (const folder of records(settings.folderAccess))
 			changed = rewriteField(folder, 'sourcePath', rewrite) || changed
-		if (!changed) continue
-		await replaceFile(path, yaml.dump(settings))
-		rewritten.push(appId)
-	}
-	return rewritten
+		if (changed) await replaceFile(path, yaml.dump(settings))
+		return changed
+	})
+	return rewritten.map((path) => nodePath.basename(nodePath.dirname(path)))
 }
 
 // Machines' folders shared into the guest and the disk image a machine was
 // installed from: machines/<id>/machine.yaml folderShares[].path and
 // installSource.imagePath. Hidden directories are machines still being made.
-export async function rewriteMachineDefinitions(dataDirectory: string, renames: readonly PathRename[]) {
+export async function rewriteMachineDefinitions(
+	dataDirectory: string,
+	renames: readonly PathRename[],
+	logger?: Logger,
+) {
 	const rewrite: Rewrite = (path) => rewriteVirtualPath(path, renames)
 	const root = nodePath.join(dataDirectory, 'machines')
-	const rewritten: string[] = []
-	for (const id of await directoryNames(root)) {
-		if (id.startsWith('.')) continue
-		const path = nodePath.join(root, id, 'machine.yaml')
-		const raw = await fs.readFile(path, 'utf8').catch((error) => {
-			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-			throw error
-		})
-		if (raw === undefined) continue
+	const paths = (await directoryNames(root))
+		.filter((id) => !id.startsWith('.'))
+		.map((id) => nodePath.join(root, id, 'machine.yaml'))
+	const rewritten = await eachFile(paths, logger, async (path) => {
+		const raw = await readIfExists(path)
+		if (raw === undefined) return false
 		const definition = yaml.load(raw) as Record<string, unknown> | undefined
-		if (!definition || typeof definition !== 'object') continue
+		if (!definition || typeof definition !== 'object') return false
 		let changed = false
 		for (const share of records(definition.folderShares)) changed = rewriteField(share, 'path', rewrite) || changed
 		changed = rewriteField(definition.installSource, 'imagePath', rewrite) || changed
-		if (!changed) continue
 		// As MachineStore writes it
-		await replaceFile(path, yaml.dump(definition, {noRefs: true, lineWidth: 120}))
-		rewritten.push(id)
-	}
-	return rewritten
+		if (changed) await replaceFile(path, yaml.dump(definition, {noRefs: true, lineWidth: 120}))
+		return changed
+	})
+	return rewritten.map((path) => nodePath.basename(nodePath.dirname(path)))
 }
 
 // Where trashed items go back to: {path} in <data>/trash-meta/*.json and
-// <data>/members/<id>/trash-meta/*.json
-export async function rewriteTrashMeta(dataDirectory: string, renames: readonly PathRename[]) {
+// <data>/members/<id>/trash-meta/*.json. Returns how many changed.
+export async function rewriteTrashMeta(dataDirectory: string, renames: readonly PathRename[], logger?: Logger) {
 	const rewrite: Rewrite = (path) => rewriteVirtualPath(path, renames)
 	const directories = [
 		nodePath.join(dataDirectory, 'trash-meta'),
@@ -215,28 +256,27 @@ export async function rewriteTrashMeta(dataDirectory: string, renames: readonly 
 			nodePath.join(dataDirectory, 'members', id, 'trash-meta'),
 		),
 	]
-	let count = 0
+	const paths: string[] = []
 	for (const directory of directories) {
 		const names = await fs.readdir(directory).catch((error) => {
 			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
 			throw error
 		})
-		for (const name of names) {
-			if (!name.endsWith('.json')) continue
-			const path = nodePath.join(directory, name)
-			let meta: unknown
-			try {
-				meta = JSON.parse(await fs.readFile(path, 'utf8'))
-			} catch {
-				// Unreadable metadata can't be restored from either way
-				continue
-			}
-			if (!rewriteField(meta, 'path', rewrite)) continue
-			await replaceFile(path, JSON.stringify(meta))
-			count++
-		}
+		paths.push(...names.filter((name) => name.endsWith('.json')).map((name) => nodePath.join(directory, name)))
 	}
-	return count
+	const rewritten = await eachFile(paths, logger, async (path) => {
+		let meta: unknown
+		try {
+			meta = JSON.parse(await fs.readFile(path, 'utf8'))
+		} catch {
+			// Unreadable metadata can't be restored from either way
+			return false
+		}
+		if (!rewriteField(meta, 'path', rewrite)) return false
+		await replaceFile(path, JSON.stringify(meta))
+		return true
+	})
+	return rewritten.length
 }
 
 // The part of a better-sqlite3 database this needs, so tests can pass a fake
@@ -305,16 +345,45 @@ async function rewriteUmbrelDatabase(dataDirectory: string, renames: readonly Pa
 }
 
 const TRASH_CLAIM_SUFFIX = '.umbrel-trash'
+const TRASH_CLAIM_MANIFEST_SUFFIX = `.json${TRASH_CLAIM_SUFFIX}`
 
-// Whether anything under `systemPath`, or a claim on the folder itself beside
-// it, is mid way into the trash. Those claims are named after their path, so
-// renaming the folder would lose them: the account waits until the next start,
-// after Files' startup sweep has finished them.
-export async function hasTrashClaims(systemPath: string) {
+// A claim is made and finished within one trash operation, and Files' startup
+// sweep finishes any a stop left behind. One older than this the sweep can't
+// finish, and it mustn't hold the rename up for ever.
+export const STALE_TRASH_CLAIM_MS = 24 * 60 * 60 * 1000
+
+// Whether a trash operation stopped mid way left a claim on something under
+// `systemPath`, or on the folder itself, that Files' startup sweep can still
+// finish. Claims are named after the path they were made for, so renaming the
+// folder first would lose them: the account waits for the next start instead.
+// Claims are kept beside what they claim, so there is no list of them to read
+// and the folder is walked, once, for German accounts not moved over yet. A
+// claim without a readable manifest, or older than STALE_TRASH_CLAIM_MS, can't
+// be finished anyway: it is logged and doesn't block.
+export async function hasTrashClaims(systemPath: string, logger?: Logger, now = Date.now()) {
+	const pending = async (manifestPath: string) => {
+		try {
+			const [manifest, stats] = await Promise.all([fse.readJson(manifestPath), fs.stat(manifestPath)])
+			const original = (manifest as {originalSystemPath?: unknown})?.originalSystemPath
+			const claimsThis =
+				typeof original === 'string' && (original === systemPath || original.startsWith(`${systemPath}/`))
+			if (!claimsThis) {
+				logger?.log(`Ignoring trash claim '${manifestPath}': it isn't for anything in '${systemPath}'`)
+				return false
+			}
+			if (now - stats.mtimeMs > STALE_TRASH_CLAIM_MS) {
+				logger?.log(`Ignoring stale trash claim '${manifestPath}'`)
+				return false
+			}
+			return true
+		} catch (error) {
+			logger?.log(`Ignoring unreadable trash claim '${manifestPath}': ${error}`)
+			return false
+		}
+	}
 	const claimId = createHash('sha256').update(systemPath).digest('hex').slice(0, 32)
-	const parent = nodePath.dirname(systemPath)
-	for (const name of [`.${claimId}${TRASH_CLAIM_SUFFIX}`, `.${claimId}.json${TRASH_CLAIM_SUFFIX}`]) {
-		if (await fse.pathExists(nodePath.join(parent, name))) return true
+	if (await pending(nodePath.join(nodePath.dirname(systemPath), `.${claimId}${TRASH_CLAIM_MANIFEST_SUFFIX}`))) {
+		return true
 	}
 	const directories = [systemPath]
 	while (directories.length > 0) {
@@ -326,19 +395,134 @@ export async function hasTrashClaims(systemPath: string) {
 			continue
 		}
 		for await (const entry of handle) {
-			if (entry.name.endsWith(TRASH_CLAIM_SUFFIX)) return true
 			if (entry.isDirectory()) directories.push(nodePath.join(directory, entry.name))
+			else if (entry.isFile() && entry.name.endsWith(TRASH_CLAIM_MANIFEST_SUFFIX)) {
+				// Leaving the loop closes the directory
+				if (await pending(nodePath.join(directory, entry.name))) return true
+			}
 		}
 	}
 	return false
 }
 
+// Follow `renames` in the files outside umbrel.yaml. Each file that can't be
+// rewritten is logged and left alone. Throws when Photos' database can't be,
+// so the renames stay pending for the next start.
+async function rewriteFiles(umbreld: Umbreld, renames: readonly PathRename[], logger: Logger) {
+	const apps = await rewriteAppSettings(umbreld.dataDirectory, renames, logger)
+	const machines = await rewriteMachineDefinitions(umbreld.dataDirectory, renames, logger)
+	const trashed = await rewriteTrashMeta(umbreld.dataDirectory, renames, logger)
+	const sources = await rewriteUmbrelDatabase(umbreld.dataDirectory, renames)
+	logger.log(
+		`Moved paths over to the renamed home folders: ${apps.length} apps, ${machines.length} machines, ${trashed} trashed items, ${sources} Photos sources`,
+	)
+}
+
+// Finish renames umbrel.yaml has already followed but other files may not have
+export async function finishPendingHomeFolderRewrites(umbreld: Umbreld, logger: Logger) {
+	const pending = (await umbreld.store.get('pendingHomeFolderRewrites')) ?? []
+	if (pending.length === 0) return
+	await rewriteFiles(umbreld, pending, logger)
+	await umbreld.store.update((store) => {
+		// Only what was finished here: a list grown meanwhile keeps the rest
+		const remaining = (store.pendingHomeFolderRewrites ?? []).filter(
+			(rename) => !pending.some(({from, to}) => from === rename.from && to === rename.to),
+		)
+		if (remaining.length > 0) store.pendingHomeFolderRewrites = remaining
+		else delete store.pendingHomeFolderRewrites
+	})
+}
+
 type Account = {userId: string; language: string | undefined; storedFolders: unknown}
+
+// What is in `home` under each name, by lstat, so a symlink is never taken for a folder
+async function homeEntries(home: string) {
+	try {
+		const entries = await fs.readdir(home, {withFileTypes: true})
+		return new Map(entries.map((entry) => [entry.name, entry.isDirectory() ? 'directory' : 'other'] as const))
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Map<string, HomeEntryKind>()
+		throw error
+	}
+}
+
+// Move one account over on disk. Returns its role map and the renames stored
+// paths follow, or undefined when the account waits for the next start. A
+// rename that fails has the account's earlier renames undone.
+async function moveAccount(umbreld: Umbreld, {userId, language}: Account, logger: Logger) {
+	const home = umbreld.files.homeSystemDirectory(userId)
+	let entries: Map<string, HomeEntryKind>
+	try {
+		entries = await homeEntries(home)
+	} catch (error) {
+		logger.error(`Not renaming the home folders of '${userId}': their home can't be read`, error)
+		return undefined
+	}
+	const {folders, steps} = planHomeFolders(language, (name) => entries.get(name) ?? 'none')
+
+	for (const step of steps.filter(({decision}) => decision === 'rename')) {
+		if (await hasTrashClaims(nodePath.join(home, step.from), logger)) {
+			logger.log(`Not renaming the home folders of '${userId}' yet: something in them is on its way to the trash`)
+			return undefined
+		}
+	}
+
+	const renamed: HomeFolderStep[] = []
+	for (const step of steps) {
+		const from = nodePath.join(home, step.from)
+		const to = nodePath.join(home, step.to)
+		if (step.decision === 'keep') {
+			logger.log(`Keeping '${from}' for '${userId}': '${step.to}' is taken or '${step.from}' isn't a real folder`)
+		}
+		if (step.decision !== 'rename') continue
+		try {
+			await fs.rename(from, to)
+			renamed.push(step)
+			logger.log(`Renamed '${from}' to '${to}'`)
+		} catch (error) {
+			logger.error(`Failed to rename '${from}' to '${to}', the account waits for the next start`, error)
+			for (let index = renamed.length - 1; index >= 0; index--) {
+				const back = {from: nodePath.join(home, renamed[index].to), to: nodePath.join(home, renamed[index].from)}
+				try {
+					await fs.rename(back.from, back.to)
+					logger.log(`Renamed '${back.from}' back to '${back.to}'`)
+				} catch (undoError) {
+					// That one and those renamed before it stay renamed, so they are the
+					// folders for their roles now, as are adopted ones. The rest keep
+					// their English names.
+					logger.error(`Failed to rename '${back.from}' back`, undoError)
+					const stayed = [...renamed.slice(0, index + 1), ...steps.filter(({decision}) => decision === 'adopt')]
+					const kept: HomeFolders = {...legacyHomeFolderNames}
+					for (const step of stayed) kept[step.role] = step.to
+					return {userId, folders: kept, renames: homeFolderRenames(userId, stayed)}
+				}
+			}
+			return undefined
+		}
+	}
+
+	for (const step of steps.filter(({decision}) => decision === 'create')) {
+		const to = nodePath.join(home, step.to)
+		try {
+			await fse.ensureDir(to)
+			await umbreld.files.chownSystemPath(to).catch(() => {})
+		} catch (error) {
+			// Files makes it when it is first needed
+			logger.error(`Failed to make '${to}'`, error)
+		}
+	}
+	return {userId, folders, renames: homeFolderRenames(userId, steps)}
+}
 
 // The migration step (see startup-migrations): moves every account without a
 // role map over, the owner once registered and every member not deleted
 export async function migrateHomeFolders(umbreld: Umbreld) {
 	const logger = umbreld.logger.createChildLogger('home-folders')
+	// What an earlier start left to follow, before anything else
+	await finishPendingHomeFolderRewrites(umbreld, logger).catch((error) =>
+		logger.error('Failed to move paths over to the renamed home folders, trying again on the next start', error),
+	)
+
 	const accounts: Account[] = []
 	// An owner not registered yet has its folders named at registration
 	if (await umbreld.user.exists()) {
@@ -352,65 +536,20 @@ export async function migrateHomeFolders(umbreld: Umbreld) {
 		accounts.push({userId: member.id, language: member.language, storedFolders: member.homeFolders})
 	}
 
-	const renames: PathRename[] = []
-	const moved: {userId: string; folders: HomeFolders}[] = []
-	for (const {userId, language, storedFolders} of accounts) {
-		if (isHomeFolders(storedFolders)) continue
-		const home = umbreld.files.homeSystemDirectory(userId)
-		try {
-			const entries = await fs.readdir(home, {withFileTypes: true}).catch(() => [])
-			const directories = new Set(entries.filter((entry) => entry.isDirectory()).map(({name}) => name))
-			const names = new Set(entries.map(({name}) => name))
-			const legacyNames = new Set(Object.values(legacyHomeFolderNames))
-			// Only a folder is renamed, and nothing at all is replaced
-			const exists = (name: string) => (legacyNames.has(name) ? directories.has(name) : names.has(name))
-			const {folders, steps} = planHomeFolders(language, exists)
-			const renamed = steps.filter(({decision}) => decision === 'rename')
-			let claimed = false
-			for (const {from} of renamed) claimed = claimed || (await hasTrashClaims(nodePath.join(home, from)))
-			if (claimed) {
-				logger.log(`Not renaming the home folders of '${userId}' yet: something in them is on its way to the trash`)
-				continue
-			}
-			for (const step of steps) {
-				const from = nodePath.join(home, step.from)
-				const to = nodePath.join(home, step.to)
-				if (step.decision === 'rename') {
-					await fs.rename(from, to)
-					logger.log(`Renamed '${from}' to '${to}'`)
-				} else if (step.decision === 'create') {
-					await fse.ensureDir(to)
-					await umbreld.files.chownSystemPath(to).catch(() => {})
-				} else if (step.decision === 'conflict') {
-					logger.log(`Keeping '${from}' for '${userId}': '${step.to}' already is a folder of their own`)
-				}
-				if (step.decision !== 'conflict') renames.push(...homeFolderRenames(userId, [step]))
-			}
-			moved.push({userId, folders})
-		} catch (error) {
-			// What was renamed is still rewritten below. The account is moved over
-			// on the next start, which adopts those folders.
-			logger.error(`Failed to rename the home folders of '${userId}'`, error)
-		}
+	const moved: {userId: string; folders: HomeFolders; renames: PathRename[]}[] = []
+	for (const account of accounts) {
+		if (isHomeFolders(account.storedFolders)) continue
+		const result = await moveAccount(umbreld, account, logger)
+		if (result) moved.push(result)
 	}
-
-	if (renames.length > 0) {
-		await umbreld.store.update((store) => {
-			rewriteStorePaths(store as Record<string, any>, renames)
-		})
-		const apps = await rewriteAppSettings(umbreld.dataDirectory, renames)
-		const machines = await rewriteMachineDefinitions(umbreld.dataDirectory, renames)
-		const trashed = await rewriteTrashMeta(umbreld.dataDirectory, renames)
-		const sources = await rewriteUmbrelDatabase(umbreld.dataDirectory, renames)
-		logger.log(
-			`Moved paths over to the renamed home folders: ${apps.length} apps, ${machines.length} machines, ${trashed} trashed items, ${sources} Photos sources`,
-		)
-	}
-
-	// Only now is an account moved over. Members are matched by id, so a member
-	// deleted in the meantime stays deleted.
 	if (moved.length === 0) return
+	const renames = moved.flatMap(({renames}) => renames)
+
+	// The role maps go with the rewritten paths in one write, so whatever starts
+	// next finds the folders where the store says they are. Members are matched
+	// by id, so a member deleted in the meantime stays deleted.
 	await umbreld.store.update((store) => {
+		rewriteStorePaths(store as Record<string, any>, renames)
 		for (const {userId, folders} of moved) {
 			if (userId === OWNER_USER_ID) {
 				store.homeFolders = folders
@@ -419,5 +558,9 @@ export async function migrateHomeFolders(umbreld: Umbreld) {
 			const member = store.members?.find((record) => record.id === userId && !('deleted' in record))
 			if (member && !('deleted' in member)) member.homeFolders = folders
 		}
+		if (renames.length > 0) store.pendingHomeFolderRewrites = [...(store.pendingHomeFolderRewrites ?? []), ...renames]
 	})
+	await finishPendingHomeFolderRewrites(umbreld, logger).catch((error) =>
+		logger.error('Failed to move paths over to the renamed home folders, trying again on the next start', error),
+	)
 }
