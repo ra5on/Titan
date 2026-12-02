@@ -367,7 +367,7 @@ export function Notifications() {
 					</div>
 				),
 				description:
-					pool?.health === 'DEGRADED'
+					pool?.layout === 'mirror' && pool.health === 'DEGRADED'
 						? t('notifications.data-pool.degraded')
 						: t('notifications.data-pool.description'),
 				action: (

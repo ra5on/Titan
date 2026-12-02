@@ -443,7 +443,11 @@ function PoolCard({pool}: {pool: Pool}) {
 						{action === 'mirror' ? t('titan-storage.add-mirror-description') : t('titan-storage.replace-description')}
 					</p>
 					{drives.isPending && <p className='text-sm text-white/60'>{t('titan-storage.checking-drives')}</p>}
-					{drives.data?.length === 0 && <p className='text-sm text-white/60'>{t('titan-storage.no-replacement')}</p>}
+					{drives.data?.length === 0 && (
+						<p className='text-sm text-white/60'>
+							{action === 'mirror' ? t('titan-storage.no-mirror-drive') : t('titan-storage.no-replacement')}
+						</p>
+					)}
 					{(drives.data?.length ?? 0) > 0 && (
 						<>
 							<label className='flex flex-col gap-1 text-sm'>
