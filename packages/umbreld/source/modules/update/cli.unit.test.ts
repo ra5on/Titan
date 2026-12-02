@@ -93,7 +93,7 @@ describe('umbreld update', () => {
 				releaseUrl: 'https://download.umbrel.com/public-test/',
 				manifest,
 				release: expect.objectContaining({version: '2.0.0'}),
-				installedVersion: expect.stringMatching(/^((0|[1-9]\d*)\.\d|0\.[1-9]\.[1-9]\d*)$/),
+				installedVersion: expect.stringMatching(/^(0|[1-9]\d*)\.(0|[1-9]\d*)(\.[1-9]\d*)?$/),
 				onStatus: expect.any(Function),
 			})
 			expect(installUpdateBundle).not.toHaveBeenCalled()

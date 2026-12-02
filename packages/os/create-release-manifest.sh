@@ -53,8 +53,8 @@ bundle_devices() {
 
 version="$(jq --exit-status --raw-output .titanVersion ../umbreld/package.json)"
 name="Titan ${version}"
-# X.Y, or 0.Y.Z for a fix release (0.5.1), as release-signing.ts isTitanVersion
-if [[ ! "${version}" =~ ^((0|[1-9][0-9]*)\.[0-9]|0\.[1-9]\.[1-9][0-9]*)$ || "${version}" == '0.0' ]]; then
+# MAJOR.MINOR (0.6, 0.10), or MAJOR.MINOR.PATCH for a fix release (0.6.1), as release-signing.ts parseTitanVersion
+if [[ ! "${version}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.[1-9][0-9]*)?$ || "${version}" == 0.0* ]]; then
     echo "Invalid Titan version: ${version}" >&2
     exit 1
 fi

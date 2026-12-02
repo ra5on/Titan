@@ -11,7 +11,8 @@ import {
 	findUpdateBundle,
 	findUpdateScript,
 	isNewerRelease,
-	isTitanVersion,
+	isTitanRelease,
+	parseTitanVersion,
 	selectReleaseNotes,
 	formatManifestMessage,
 	formatReleaseNotesMessage,
@@ -496,50 +497,116 @@ describe('parseReleaseManifest()', () => {
 			expect(() => parseReleaseManifest(badManifest), badManifest).toThrow(ReleaseVerificationError)
 		}
 	})
+
+	test("reads Titan's versions in Titan's releases only", () => {
+		for (const version of ['0.6', '0.10', '1.0', '1.0.1', '0.6.1']) {
+			const release = parseReleaseManifest(createManifest(version, {name: `Titan ${version}`}))
+			expect(release).toMatchObject({version, name: `Titan ${version}`})
+			expect(isTitanRelease(release)).toBe(true)
+		}
+		for (const version of ['0.0', '00.6', '0.6.0', '0.06']) {
+			expect(() => parseReleaseManifest(createManifest(version, {name: `Titan ${version}`})), version).toThrow(
+				'The release manifest has an invalid version',
+			)
+		}
+		// Other releases still need SemVer
+		expect(() => parseReleaseManifest(createManifest('0.6', {name: 'umbrelOS 0.6'}))).toThrow(
+			'The release manifest has an invalid version',
+		)
+		// An upstream release isn't taken for Titan's because its version could be one
+		const upstream = parseReleaseManifest(createManifest('2.1.1', {name: 'umbrelOS 2.1.1'}))
+		expect(upstream.version).toBe('2.1.1')
+		expect(isTitanRelease(upstream)).toBe(false)
+		expect(isNewerRelease(upstream, '0.6')).toBe(false)
+	})
 })
 
-describe('isTitanVersion()', () => {
-	test.each(['0.1', '0.4', '0.9', '1.0', '12.3', '0.4.1', '0.4.10', '0.9.2'])('accepts %s', (version) => {
-		expect(isTitanVersion(version)).toBe(true)
+describe('parseTitanVersion()', () => {
+	test.each([
+		['0.1', '0.1.0'],
+		['0.6', '0.6.0'],
+		['0.9', '0.9.0'],
+		['0.10', '0.10.0'],
+		['0.123', '0.123.0'],
+		['1.0', '1.0.0'],
+		['12.3', '12.3.0'],
+		['0.6.1', '0.6.1'],
+		['0.4.10', '0.4.10'],
+		['1.0.1', '1.0.1'],
+		['2.1.1', '2.1.1'],
+	])('reads %s as %s', (version, semverVersion) => {
+		expect(parseTitanVersion(version)).toBe(semverVersion)
 	})
 
 	test.each([
 		'0.0',
 		'0.0.1',
-		'0.4.0',
-		'00.4',
-		'0.04',
-		'0.4.01',
-		'0.10',
+		'0.6.0',
+		'1.0.0',
+		'00.6',
+		'0.06',
+		'0.6.01',
 		'0.4.1.1',
 		'0.4-beta',
 		'0.4.1-beta.1',
+		'2.1.0-beta.2',
 		'v0.4',
 		'',
 		'0',
-		// Upstream SemVer
-		'1.0.2',
-		'2.1.1',
+		'0.',
+		'99999999999999999999.0',
 	])('rejects %j', (version) => {
-		expect(isTitanVersion(version)).toBe(false)
+		expect(parseTitanVersion(version)).toBeUndefined()
+	})
+})
+
+describe('isTitanRelease()', () => {
+	test.each([
+		[{version: '0.6', name: 'Titan 0.6'}, true],
+		[{version: '0.10', name: 'Titan 0.10'}, true],
+		[{version: '1.0.1', name: 'Titan 1.0.1'}, true],
+		// Upstream's SemVer versions can look like Titan's, so only the manifest's name tells them apart
+		[{version: '2.1.1', name: 'umbrelOS 2.1.1'}, false],
+		[{version: '2.1.1', name: 'umbrelOS 2.1'}, false],
+		[{version: '0.6', name: 'Titan 0.7'}, false],
+		[{version: '0.6.0', name: 'Titan 0.6.0'}, false],
+		[{version: '0.0', name: 'Titan 0.0'}, false],
+	])('%j: %s', (release, titan) => {
+		expect(isTitanRelease(release)).toBe(titan)
 	})
 })
 
 describe('isNewerRelease()', () => {
+	const titan = (version: string) => ({version, name: `Titan ${version}`})
+	const upstream = (version: string) => ({version, name: `umbrelOS ${version}`})
 	test.each([
-		['0.4.1', '0.4', true],
-		['0.5', '0.4.1', true],
-		['0.4.10', '0.4.9', true],
-		['1.0', '0.9.3', true],
-		['0.4', '0.4.1', false],
-		['0.4.1', '0.4.1', false],
-		['0.4.9', '0.4.10', false],
-		['2.1.0-beta.2', '0.4.1', false],
-		['2.1.0', '2.0.0', true],
-		['0.4.1', '2.0.0', false],
-		['2.1.1', '2.1.0', true],
-		['2.1.1', '0.4.1', false],
-	])('offers %s to a device on %s: %s', (candidate, installed, newer) => {
+		[titan('0.6'), '0.5', true],
+		[titan('0.4.1'), '0.4', true],
+		[titan('0.5'), '0.4.1', true],
+		[titan('0.4.10'), '0.4.9', true],
+		[titan('0.10'), '0.9', true],
+		[titan('0.10'), '0.9.3', true],
+		[titan('0.6.1'), '0.6', true],
+		[titan('1.0'), '0.9.3', true],
+		[titan('1.0'), '0.10', true],
+		[titan('1.0.1'), '1.0', true],
+		[titan('2.1.1'), '2.1', true],
+		[titan('0.9'), '0.10', false],
+		[titan('0.6'), '0.6.1', false],
+		[titan('0.4'), '0.4.1', false],
+		[titan('0.4.1'), '0.4.1', false],
+		[titan('0.4.9'), '0.4.10', false],
+		// Upstream releases aren't offered to Titan devices, even with a version that looks like Titan's
+		[upstream('2.1.0-beta.2'), '0.4.1', false],
+		[upstream('2.1.1'), '0.4.1', false],
+		[upstream('2.1.1'), '2.1', false],
+		[upstream('1.0.1'), '0.6', false],
+		// A device on an upstream version is only offered newer upstream releases
+		[upstream('2.1.0'), '2.0.0', true],
+		[upstream('2.1.1'), '2.1.0', true],
+		[titan('0.4.1'), '2.0.0', false],
+		[titan('2.1.1'), '2.1.0', false],
+	])('offers %j to a device on %s: %s', (candidate, installed, newer) => {
 		expect(isNewerRelease(candidate, installed)).toBe(newer)
 	})
 })
@@ -584,6 +651,8 @@ describe('selectReleaseNotes()', () => {
 		expect(selectReleaseNotes(notes, '0.4')).toBe('For 0.4')
 		expect(selectReleaseNotes(notes, '0.4.1')).toBe('For 0.4')
 		expect(selectReleaseNotes(notes, '0.3')).toBe('General')
+		expect(selectReleaseNotes('General\n<!-- umbrelOS from <0.10 -->\nBefore 0.10', '0.9')).toBe('Before 0.10')
+		expect(selectReleaseNotes('General\n<!-- umbrelOS from <0.10 -->\nBefore 0.10', '0.10')).toBe('General')
 	})
 
 	test('matches prereleases too', () => {

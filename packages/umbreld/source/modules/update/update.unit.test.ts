@@ -162,6 +162,19 @@ describe('Update', () => {
 			await expect(update.checkUpdate()).resolves.toMatchObject({available: false})
 		})
 
+		test('offers Titan releases by their SemVer order, and never an upstream release that looks like one', async () => {
+			await publishRelease('0.10', alice, {name: 'Titan 0.10'})
+			await expect(createUpdate('0.9').checkUpdate()).resolves.toMatchObject({available: true, version: '0.10'})
+			await expect(createUpdate('0.10').checkUpdate()).resolves.toMatchObject({available: false})
+			await publishRelease('0.6.1', alice, {name: 'Titan 0.6.1'})
+			await expect(createUpdate('0.6').checkUpdate()).resolves.toMatchObject({available: true, version: '0.6.1'})
+			// Upstream's 2.1.1 has a version Titan could use, but its manifest isn't named as Titan's
+			await publishRelease('2.1.1', alice, {name: 'umbrelOS 2.1.1'})
+			await expect(createUpdate('0.6').checkUpdate()).resolves.toMatchObject({available: false, version: '2.1.1'})
+			expect((await install(createUpdate('0.6'))).success).toBe(false)
+			expect(installRelease).not.toHaveBeenCalled()
+		})
+
 		test('shows the signed name and release notes, not the update server', async () => {
 			await publishRelease('2.1.0', alice, {name: 'umbrelOS 2.1', releaseNotes: 'Signed notes'})
 			await expect(createUpdate().checkUpdate()).resolves.toEqual({

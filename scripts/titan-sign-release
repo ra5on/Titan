@@ -6,7 +6,7 @@ import {homedir} from 'node:os'
 import path from 'node:path'
 import {
 	BUNDLED_SIGNING_KEYS_PATH, formatManifestMessage, formatReleaseNotesMessage, formatSignatureFile,
-	isTitanVersion, parseReleaseManifest, verifySignerSignature, verifySigningKeysList,
+	isTitanRelease, parseReleaseManifest, verifySignerSignature, verifySigningKeysList,
 } from '../packages/umbreld/source/modules/update/release-signing.ts'
 
 const [directory, keyPath = path.join(homedir(), '.local/share/titan-release-keys/release.pem')] = process.argv.slice(2)
@@ -14,7 +14,7 @@ if (!directory) throw new Error('Usage: scripts/titan-sign-release <release dire
 const read = (name) => readFile(path.join(directory, name), 'utf8')
 const manifest = await read('manifest.txt')
 const release = parseReleaseManifest(manifest)
-if (!isTitanVersion(release.version) || release.name !== `Titan ${release.version}`) throw new Error('Invalid Titan release')
+if (!isTitanRelease(release)) throw new Error('Invalid Titan release')
 const keys = await readFile(BUNDLED_SIGNING_KEYS_PATH, 'utf8')
 const authorized = verifySigningKeysList(keys)
 if (Object.keys(release.files).length === 0) throw new Error('The manifest contains no release files')

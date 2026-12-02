@@ -159,7 +159,7 @@ export default class Update {
 
 		const {release} = found
 		return {
-			available: isNewerRelease(release.version, this.#umbreld.releaseVersion) && (await this.#hasUpdateForDevice(release)),
+			available: isNewerRelease(release, this.#umbreld.releaseVersion) && (await this.#hasUpdateForDevice(release)),
 			version: release.version,
 			name: release.name,
 			releaseNotes: selectReleaseNotes(release.releaseNotes, this.#umbreld.releaseVersion),
@@ -189,7 +189,7 @@ export default class Update {
 			// The update server's latest release has to be newer so it can't roll a device back. A release
 			// asked for by URL, like a test build, can be any version.
 			const {release} = found
-			if (!releaseUrl && !isNewerRelease(release.version, this.#umbreld.releaseVersion)) {
+			if (!releaseUrl && !isNewerRelease(release, this.#umbreld.releaseVersion)) {
 				throw new ReleaseVerificationError(
 					`umbrelOS ${release.version} isn't newer than the installed ${this.#umbreld.releaseVersion}`,
 				)

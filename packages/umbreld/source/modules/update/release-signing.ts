@@ -577,29 +577,37 @@ export async function verifyRelease({
 // File: umbrelos-amd64.update sha256:<hex> bundle:sha512-256:<hex> boot-flow:grub arch:amd64
 // File: update.sh sha256:<hex> type:update-script
 //
-// Titan's own versions are X.Y (0.4), and in the 0.x series also 0.Y.Z for a fix release of 0.Y
-// (0.5.1). Z starts at 1, so 0.5 and 0.5.0 can't both be releases, and no part has a leading zero.
-// Upstream umbrelOS uses SemVer from 1.0.0 on, so a three-part version is Titan's only below 1.0:
-// 2.1.1 stays upstream's. Titan 1.0 and later will need another way to tell its fix releases apart.
-export function isTitanVersion(version: string) {
-	return (
-		(/^(0|[1-9][0-9]*)\.[0-9]$/.test(version) || /^0\.[1-9]\.[1-9][0-9]*$/.test(version)) &&
-		version !== '0.0' &&
-		semver.valid(titanSemver(version)) !== null
-	)
+// Titan's versions are MAJOR.MINOR (0.6, 0.10, 1.0), or MAJOR.MINOR.PATCH for a fix release (0.6.1, 1.0.1).
+// No part has a leading zero, and PATCH starts at 1, so 0.6 and 0.6.0 can't both be releases. 0.0 isn't a
+// version. Upstream umbrelOS versions like 2.1.1 can look the same, so a release is only Titan's when its
+// signed manifest says so (isTitanRelease), never because of the format of its version alone.
+// Returns the version as SemVer for comparing and matching ranges (0.6 is 0.6.0), or undefined.
+export function parseTitanVersion(version: string) {
+	const match = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.([1-9][0-9]*))?$/.exec(version)
+	if (!match) return undefined
+	const [, major, minor, patch = '0'] = match
+	if (major === '0' && minor === '0') return undefined
+	const semverVersion = `${major}.${minor}.${patch}`
+	return semver.valid(semverVersion) === semverVersion ? semverVersion : undefined
 }
 
-// A Titan version as SemVer, for comparing and matching ranges: 0.4 is 0.4.0
-function titanSemver(version: string) {
-	return version.split('.').length === 2 ? `${version}.0` : version
+// Whether a release is one of Titan's: its manifest is named Titan <version>, as create-release-manifest.sh
+// writes it, and the version is a Titan version
+export function isTitanRelease(release: Pick<ReleaseManifest, 'version' | 'name'>) {
+	return release.name === `Titan ${release.version}` && parseTitanVersion(release.version) !== undefined
 }
 
-// Archived upstream manifests use SemVer. Only compare versions within the same release series.
-export function isNewerRelease(candidate: string, installed: string) {
-	if (isTitanVersion(installed)) {
-		return isTitanVersion(candidate) && semver.gt(titanSemver(candidate), titanSemver(installed))
+// Whether a device on the installed version should be offered a release. The installed version is Titan's
+// (package.json titanVersion), so only newer Titan releases are offered to it. A device on an upstream
+// umbrelOS version, which isn't a Titan version, is only offered newer upstream releases.
+export function isNewerRelease(candidate: Pick<ReleaseManifest, 'version' | 'name'>, installed: string) {
+	const installedTitan = parseTitanVersion(installed)
+	if (installedTitan) {
+		return isTitanRelease(candidate) && semver.gt(parseTitanVersion(candidate.version)!, installedTitan)
 	}
-	return !isTitanVersion(candidate) && semver.gt(candidate, installed)
+	return (
+		!isTitanRelease(candidate) && semver.valid(candidate.version) !== null && semver.gt(candidate.version, installed)
+	)
 }
 
 export function parseReleaseManifest(text: string): ReleaseManifest {
@@ -610,10 +618,12 @@ export function parseReleaseManifest(text: string): ReleaseManifest {
 	const fields = parseFields(fieldLines, fail)
 
 	const version = fields.one('Version')
-	if (!isTitanVersion(version) && semver.valid(version) !== version) throw fail('has an invalid version')
-
 	const name = fields.one('Name')
 	if (!/^\S/.test(name)) throw fail('has an invalid name')
+	// Titan's releases use Titan versions, others SemVer
+	if (name.startsWith('Titan ') ? !isTitanRelease({version, name}) : semver.valid(version) !== version) {
+		throw fail('has an invalid version')
+	}
 
 	// The time of the commit the release was built from. It's only informational: the OpenTimestamps proof
 	// is what shows when the manifest existed.
@@ -677,7 +687,9 @@ export function selectReleaseNotes(releaseNotes: string, installedVersion: strin
 			.join('\n')
 			.replace(/^\n+|\n+$/g, '')
 	const section = sections.findIndex(
-		({range}) => semver.validRange(range) && semver.satisfies(isTitanVersion(installedVersion) ? titanSemver(installedVersion) : installedVersion, range, {includePrerelease: true}),
+		({range}) =>
+			semver.validRange(range) &&
+			semver.satisfies(parseTitanVersion(installedVersion) ?? installedVersion, range, {includePrerelease: true}),
 	)
 	if (section === -1) return text(0, sections[0]?.index)
 	return text(sections[section].index + 1, sections[section + 1]?.index)
