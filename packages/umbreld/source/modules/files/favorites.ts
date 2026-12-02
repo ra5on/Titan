@@ -4,6 +4,7 @@ import type {FileChangeEvent} from './watcher.ts'
 import {OWNER_USER_ID} from '../user/constants.ts'
 import AsyncBurstCache from '../utilities/async-burst-cache.ts'
 import AppDirectoryMonitor from './app-directory-monitor.ts'
+import {HOME_FOLDER_NAMES} from './home-folder-names.ts'
 
 const WATCHER_SNAPSHOT_TTL_MS = 1000
 
@@ -163,7 +164,7 @@ export default class Favorites {
 
 	#defaultFavorites(userId: string) {
 		const home = userId === OWNER_USER_ID ? '/Home' : `/Users/${userId}`
-		return ['Downloads', 'Documents', 'Photos', 'Videos'].map((folder) => `${home}/${folder}`)
+		return HOME_FOLDER_NAMES.map((folder) => `${home}/${folder}`)
 	}
 
 	#normalizeFavorites(favorites: string[]) {

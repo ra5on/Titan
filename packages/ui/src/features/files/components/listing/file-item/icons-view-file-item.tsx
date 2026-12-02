@@ -36,8 +36,9 @@ export const IconsViewFileItem = ({
 }: FileItemViewProps) => {
 	const {t} = useTranslation()
 	const [languageCode] = useLanguage()
-	const {gridItemWidth, showLocation} = useFileItemContext()
-	const displayName = machine?.name ?? item.name
+	const {gridItemWidth, showLocation, folderName} = useFileItemContext()
+	// A machine's folder by the machine's name, a home folder in the UI's language
+	const displayName = machine?.name ?? (item.type === 'directory' ? folderName(item.path, item.name) : item.name)
 	const isUploading = 'isUploading' in item && item.isUploading
 	const uploadingProgress = isUploading && 'progress' in item ? item.progress : 0
 	const isTouchDevice = useIsTouchDevice()
@@ -105,7 +106,7 @@ export const IconsViewFileItem = ({
 				    to it would be cut short of that folder, the part that tells it apart. */}
 				<span className='block w-full truncate text-center text-11 leading-normal text-white/45'>
 					{item.searchResult && matchReason(item.searchResult).type !== 'folder' ? (
-						<SearchMatchLine result={item.searchResult} />
+						<SearchMatchLine result={item.searchResult} folderName={folderName} />
 					) : item.isDisconnected ? (
 						t('files-network-storage.disconnected')
 					) : isUploading ? (
@@ -116,7 +117,8 @@ export const IconsViewFileItem = ({
 						)
 					) : showLocation ? (
 						// Among items gathered from all over, the folder each one is in says the most
-						item.path.split('/').slice(-2, -1)[0] || formatFilesystemSize(item.size)
+						(item.path.split('/').slice(-2, -1)[0] && folderName(item.path.slice(0, item.path.lastIndexOf('/')))) ||
+						formatFilesystemSize(item.size)
 					) : item.type === 'directory' ? (
 						isDirectoryAnExternalDrivePartition(item.path) ? (
 							t('files-type.external-drive')

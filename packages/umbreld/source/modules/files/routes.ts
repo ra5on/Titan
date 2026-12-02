@@ -94,7 +94,11 @@ export default router({
 			// as it starts after the last seen file rather than relying on fixed indices.
 			let startIndex = 0
 			if (input.lastFile) {
-				const lastFileIndex = directoryListing.files.findIndex((file) => file.name === input.lastFile)
+				// The home folders are named in the account's language (see
+				// localizeHomeFolders), so the cursor may be either name
+				const lastFileIndex = directoryListing.files.findIndex(
+					(file) => file.name === input.lastFile || nodePath.basename(file.path) === input.lastFile,
+				)
 				// If lastFile found, start after it; otherwise start from beginning
 				startIndex = lastFileIndex !== -1 ? lastFileIndex + 1 : 0
 			}
@@ -119,7 +123,11 @@ export default router({
 		const userId = ctx.principal?.accountId ?? OWNER_USER_ID
 		const path = ctx.umbreld.files.normalizeVirtualPath(input.path)
 		const systemPath = await ctx.umbreld.files.virtualToSystemPath(path, userId)
-		return ctx.umbreld.files.status(systemPath, userId)
+		const [file] = await ctx.umbreld.files.localizeHomeFolders(
+			[await ctx.umbreld.files.status(systemPath, userId)],
+			userId,
+		)
+		return file
 	}),
 
 	// Efficient name-cursor listing for consumers that only need one page. The
@@ -453,7 +461,10 @@ export default router({
 			}),
 		)
 		.query(async ({ctx, input}) =>
-			ctx.umbreld.files.search.search(input.query, input.maxResults, ctx.principal?.accountId),
+			ctx.umbreld.files.localizeHomeFolders(
+				await ctx.umbreld.files.search.search(input.query, input.maxResults, ctx.principal?.accountId),
+				ctx.principal?.accountId,
+			),
 		),
 
 	// Owner-only recovery hook for rebuilding all disposable file index state.

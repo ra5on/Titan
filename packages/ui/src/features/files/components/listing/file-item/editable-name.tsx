@@ -26,7 +26,10 @@ interface EditableNameProps {
 
 export const EditableName = ({item, view, onFinish}: EditableNameProps) => {
 	const {t} = useTranslation()
-	const {name: initialName, path} = item
+	const {path} = item
+	// The name on disk, which is the one being edited: a home folder's comes from
+	// the server in the account's language ("Dokumente" for Documents)
+	const initialName = ('isNew' in item && item.isNew ? item.name : path.split('/').pop()) || item.name
 	const inputRef = useRef<HTMLInputElement>(null)
 	const [name, setName] = useState(initialName)
 	const isTouchDevice = useIsTouchDevice()
@@ -73,7 +76,7 @@ export const EditableName = ({item, view, onFinish}: EditableNameProps) => {
 
 				// if renaming an item, select its name minus the extension (only for files, not directories)
 				if (item.type !== 'directory') {
-					const {name} = splitFileName(item.name)
+					const {name} = splitFileName(initialName)
 					return inputRef.current.setSelectionRange(0, name.length)
 				}
 
@@ -100,7 +103,8 @@ export const EditableName = ({item, view, onFinish}: EditableNameProps) => {
 			return failed(t('files-backend-error.invalid-filename'))
 		}
 		const isTaken =
-			parentPath === currentPath && listing?.items.some((other) => other.name === newName && other.path !== path)
+			parentPath === currentPath &&
+			listing?.items.some((other) => other.path.split('/').pop() === newName && other.path !== path)
 		if (isTaken) {
 			return isCreatingNewFolder
 				? t('files-error.folder-already-exists')

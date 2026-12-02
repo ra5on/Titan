@@ -35,8 +35,10 @@ import {SearchablePicker} from '@/components/ui/searchable-picker'
 import {Separator} from '@/components/ui/separator'
 import {toast} from '@/components/ui/toast'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
+import {HOME_PATH} from '@/features/files/constants'
 import {useHomeDirectoryName} from '@/features/files/hooks/use-home-directory-name'
 import {useMemberShares} from '@/features/files/hooks/use-member-shares'
+import {localizedFolderName} from '@/features/files/utils/localized-folder-name'
 import {useAppMemberShares} from '@/hooks/use-app-member-shares'
 import {useIsPhone} from '@/hooks/use-is-mobile'
 import {cn} from '@/lib/utils'
@@ -256,13 +258,22 @@ export default function UsersDialog() {
 	const appIconById = new Map(installedApps.map((app) => [app.id, 'icon' in app ? app.icon : undefined]))
 	const appDisplayName = (appId: string) => (appId === '*' ? t('users.all-apps') : (appNameById.get(appId) ?? appId))
 
+	// Shared folders are the owner's: the folders Titan makes in /Home read in the UI's language
 	const folderDisplayName = (path: string) =>
-		path === '/Home' ? homeDirectoryName : (path.split('/').filter(Boolean).pop() ?? path)
+		path === '/Home' ? homeDirectoryName : localizedFolderName(path, {homePath: HOME_PATH, t})
 	const folderFullPath = (path: string) =>
 		path
 			.split('/')
 			.filter(Boolean)
-			.map((segment, index) => (index === 0 && segment === 'Home' ? homeDirectoryName : segment))
+			.map((segment, index, segments) =>
+				index === 0 && segment === 'Home'
+					? homeDirectoryName
+					: localizedFolderName(`/${segments.slice(0, index + 1).join('/')}`, {
+							homePath: HOME_PATH,
+							t,
+							fallback: segment,
+						}),
+			)
 			.join(' › ')
 
 	const openAddView = () => {

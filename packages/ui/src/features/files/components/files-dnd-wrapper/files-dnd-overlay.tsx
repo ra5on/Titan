@@ -3,6 +3,7 @@ import {getEventCoordinates} from '@dnd-kit/utilities'
 
 import {materialSurfaceClasses} from '@/components/ui/shared/material'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {useFilesStore} from '@/features/files/store/use-files-store'
 import {cn} from '@/lib/utils'
 
@@ -21,6 +22,7 @@ const trailCursor: Modifier = ({activatorEvent, draggingNodeRect, transform}) =>
 
 export function FilesDndOverlay() {
 	const draggedItems = useFilesStore((s) => s.draggedItems)
+	const folderName = useLocalizedFolderName()
 
 	const firstItem = draggedItems[0]
 	const totalItemsBeingDragged = draggedItems.length
@@ -41,7 +43,9 @@ export function FilesDndOverlay() {
 				{/* Frosted like a menu, so the text beneath blurs away instead of mixing with the name */}
 				<div className={cn(materialSurfaceClasses.popover, 'flex w-full items-center gap-1.5 rounded-lg p-1.5')}>
 					<FileItemIcon item={firstItem} className='h-6 w-6 flex-shrink-0' />
-					<span className='overflow-hidden text-12 text-ellipsis whitespace-nowrap text-white'>{firstItem.name}</span>
+					<span className='overflow-hidden text-12 text-ellipsis whitespace-nowrap text-white'>
+						{firstItem.type === 'directory' ? folderName(firstItem.path, firstItem.name) : firstItem.name}
+					</span>
 				</div>
 				{previewItems.map((item, index) => (
 					<div

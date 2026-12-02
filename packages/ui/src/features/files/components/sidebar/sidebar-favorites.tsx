@@ -4,6 +4,7 @@ import {useTranslation} from 'react-i18next'
 import {ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger} from '@/components/ui/context-menu'
 import {SidebarItem} from '@/features/files/components/sidebar/sidebar-item'
 import {useFavorites} from '@/features/files/hooks/use-favorites'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {MachineFolderMetadata} from '@/features/files/hooks/use-machine-folder'
 import {useNavigate} from '@/features/files/hooks/use-navigate'
 import {useIsFilesReadOnly} from '@/features/files/providers/files-capabilities-context'
@@ -58,8 +59,10 @@ function SidebarFavoriteItem({path}: {path: string}) {
 
 function SidebarFavoriteItemContent({path, machine}: {path: string; machine: Machine | undefined}) {
 	const {navigateToDirectory, currentPath} = useNavigate()
-	// A machine's directory is named by its id; show the machine's name like the listing does
-	const name = machine?.name ?? (path.split('/').pop() || path)
+	const folderName = useLocalizedFolderName()
+	// A machine's directory is named by its id; show the machine's name like the listing does.
+	// A home folder reads in the UI's language.
+	const name = machine?.name ?? folderName(path)
 
 	return (
 		<SidebarItem

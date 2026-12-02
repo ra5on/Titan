@@ -33,7 +33,17 @@ export function matchReason({kind, match, snippet, moment, page}: SearchResult):
 }
 
 // One line that says why a result is here (see matchReason)
-export function SearchMatchLine({result, className}: {result: SearchResult; className?: string}) {
+export function SearchMatchLine({
+	result,
+	className,
+	folderName,
+}: {
+	result: SearchResult
+	className?: string
+	// What to call a folder of the trail, by its path: the home folders read in
+	// the UI's language (see useLocalizedFolderName). Without it, as on disk.
+	folderName?: (path: string, fallback?: string) => string
+}) {
 	const {t} = useTranslation()
 	const reason = matchReason(result)
 	return <span className={cn('block truncate', className)}>{line()}</span>
@@ -72,7 +82,7 @@ export function SearchMatchLine({result, className}: {result: SearchResult; clas
 			case 'page':
 				return t('search.page', {page: reason.page})
 			case 'folder':
-				return <FolderTrail path={result.file.path} />
+				return <FolderTrail path={result.file.path} folderName={folderName} />
 		}
 	}
 }
@@ -97,9 +107,15 @@ function Snippet({snippet}: {snippet: SearchSnippetText}) {
 	)
 }
 
-function FolderTrail({path}: {path: string}) {
+function FolderTrail({path, folderName}: {path: string; folderName?: (path: string, fallback?: string) => string}) {
 	const {folders, clipped} = folderTrail(path)
-	const parts = clipped ? ['…', ...folders] : folders
+	// Each folder by its own path, so the ones Titan makes in the home read in the UI's language
+	const above = path.split('/').filter(Boolean).slice(0, -1)
+	const first = above.length - folders.length
+	const named = folderName
+		? folders.map((folder, index) => folderName(`/${above.slice(0, first + index + 1).join('/')}`, folder))
+		: folders
+	const parts = clipped ? ['…', ...named] : named
 	return (
 		<>
 			{parts.map((folder, index) => (

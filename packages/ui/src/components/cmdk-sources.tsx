@@ -23,6 +23,7 @@ import {
 	SEARCH_PATH as FILES_SEARCH_PATH,
 	TRASH_PATH as FILES_TRASH_PATH,
 } from '@/features/files/constants'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {useNavigate as useFilesNavigate} from '@/features/files/hooks/use-navigate'
 import {getLastFilesPath} from '@/features/files/utils/last-files-path'
 import {useMachinesCmdkEntries} from '@/features/machines/cmdk-entries'
@@ -390,6 +391,7 @@ function useSearchResults(
 	open: Latest<(to: string) => void>,
 ) {
 	const {navigateToItem} = useFilesNavigate()
+	const folderName = useLocalizedFolderName()
 	// A new function every render; a selection reads the latest through a ref,
 	// so the items below are rebuilt only when the results change
 	const navigateToItemRef = useLatest(navigateToItem)
@@ -436,7 +438,8 @@ function useSearchResults(
 					const item = {...result.file, searchResult: result}
 					return {
 						value: `file:${result.id}`,
-						title: result.file.name,
+						// A home folder reads in the UI's language
+						title: result.file.type === 'directory' ? folderName(result.file.path, result.file.name) : result.file.name,
 						icon: <FileItemIcon item={item} className='size-full' showBadges={false} />,
 						result,
 						onSelect: () => {
@@ -448,7 +451,7 @@ function useSearchResults(
 				bestMatch: bestSearchGrade(files, match),
 			},
 		}
-	}, [results, answeredQuery, domain, limit, navigateToItemRef, open, close])
+	}, [results, answeredQuery, domain, limit, navigateToItemRef, open, close, folderName])
 
 	return {
 		...sections,

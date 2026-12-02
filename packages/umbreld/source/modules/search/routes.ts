@@ -38,7 +38,15 @@ export default router({
 				})
 				.refine(({scope, filter}) => scope === 'photos' || !filter, 'Only the photos scope takes a Photos view'),
 		)
-		.query(({ctx, input}) => ctx.umbreld.search.query(accountId(ctx), input.query, input)),
+		.query(async ({ctx, input}) => {
+			const response = await ctx.umbreld.search.query(accountId(ctx), input.query, input)
+			// A home folder found reads in the account's language, as Files names it
+			const files = await ctx.umbreld.files.localizeHomeFolders(
+				response.results.map(({file}) => file),
+				accountId(ctx),
+			)
+			return {...response, results: response.results.map((result, index) => ({...result, file: files[index]}))}
+		}),
 
 	// Whether the models read the library, and how far along each kind of
 	// work on it is. Turning it off or on is the owner's to do.

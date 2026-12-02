@@ -46,8 +46,9 @@ export function ListViewFileItem({
 	isSelecting,
 }: FileItemViewProps) {
 	const {t} = useTranslation()
-	const {showLocation, locationOf} = useFileItemContext()
-	const displayName = machine?.name ?? item.name
+	const {showLocation, locationOf, folderName} = useFileItemContext()
+	// A machine's folder by the machine's name, a home folder in the UI's language
+	const displayName = machine?.name ?? (item.type === 'directory' ? folderName(item.path, item.name) : item.name)
 	const isUploading = 'isUploading' in item && item.isUploading
 	const uploadingProgress = isUploading && 'progress' in item ? item.progress : 0
 	const {getFolderStorageApps} = useAppStorageFolderTags()
@@ -131,7 +132,11 @@ export function ListViewFileItem({
 						className='max-w-full min-w-0 self-start truncate text-12 leading-tight text-white/50'
 					>
 						{/* In search, why this file is here takes the details' line */}
-						{item.searchResult ? <SearchMatchLine result={item.searchResult} /> : details || '—'}
+						{item.searchResult ? (
+							<SearchMatchLine result={item.searchResult} folderName={folderName} />
+						) : (
+							details || '—'
+						)}
 					</span>
 				</div>
 				{item.type === 'directory' && !isSelecting && !isUploading && (
@@ -180,7 +185,11 @@ export function ListViewFileItem({
 						</div>
 						{/* In search, why this file is here: the words that matched, or where it lives */}
 						{item.searchResult && (
-							<SearchMatchLine result={item.searchResult} className='text-11 leading-[14px] text-white/40' />
+							<SearchMatchLine
+								result={item.searchResult}
+								folderName={folderName}
+								className='text-11 leading-[14px] text-white/40'
+							/>
 						)}
 					</div>
 				)}

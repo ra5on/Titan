@@ -50,6 +50,7 @@ vi.mock('@/trpc/trpc', () => {
 				},
 				search: {query: {invalidate}},
 			}),
+			user: {get: {useQuery: () => ({data: undefined})}},
 			files: {
 				rename: mutation(mocks.rename),
 				move: mutation(mocks.move),

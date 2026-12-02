@@ -396,11 +396,14 @@ describe('Multi-user accounts', () => {
 	test("member's home has the default skeleton at /Users/<slug>", async () => {
 		await loginAs(memberToken)
 		const listing = await umbreld.client.files.list.query({path: `/Users/${memberUserId}`})
+		const onDisk = listing.files.map((file) => file.path.split('/').pop()).sort()
+		expect(onDisk).toStrictEqual(['Documents', 'Downloads', 'Photos', 'Videos'])
+		// The member reads German (see above): the folders are named in it, their paths unchanged
 		const names = listing.files.map((file) => file.name).sort()
-		expect(names).toStrictEqual(['Documents', 'Downloads', 'Photos', 'Videos'])
+		expect(names).toStrictEqual(['Dokumente', 'Downloads', 'Fotos', 'Videos'])
 
 		// Members may export and favorite eligible folders from their own Home.
-		const documents = listing.files.find((file) => file.name === 'Documents')!
+		const documents = listing.files.find((file) => file.path === `/Users/${memberUserId}/Documents`)!
 		expect(documents.operations).toContain('share')
 		expect(documents.operations).toContain('favorite')
 	})

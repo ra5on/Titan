@@ -3,6 +3,7 @@ import {useSearchParams} from 'react-router-dom'
 
 import {Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle} from '@/components/ui/dialog'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {useMemberShares} from '@/features/files/hooks/use-member-shares'
 import {MemberSharePicker} from '@/modules/user-sharing'
 import {useDialogOpenProps} from '@/utils/dialog'
@@ -12,6 +13,7 @@ import {useDialogOpenProps} from '@/utils/dialog'
 // immediately.
 export default function ShareUsersDialog() {
 	const {t} = useTranslation()
+	const folderName = useLocalizedFolderName()
 	const [searchParams] = useSearchParams()
 	const path = searchParams.get('files-share-users-path') || ''
 	const name = searchParams.get('files-share-users-name') || ''
@@ -29,7 +31,7 @@ export default function ShareUsersDialog() {
 		const via = ancestorShares.find((share) => share.sharedWith === 'all' || share.sharedWith.includes(userId))
 		if (!via) return undefined
 		if (via.path === '/Home') return t('files-share-users.locked-by-share-all', {name})
-		return t('files-share-users.locked-by-ancestor', {name, folder: via.path.split('/').pop()})
+		return t('files-share-users.locked-by-ancestor', {name, folder: folderName(via.path)})
 	}
 	// Writes replace the whole share record computed from existingShare, so
 	// they must wait for the share list to load — before that, a toggle would

@@ -16,6 +16,7 @@ import {useHomePath, useIsMember, useTrashPath} from '@/features/files/hooks/use
 import {useMemberShares} from '@/features/files/hooks/use-member-shares'
 import {useNavigate} from '@/features/files/hooks/use-navigate'
 import {useIsFilesEmbedded} from '@/features/files/providers/files-capabilities-context'
+import {localizedFolderName} from '@/features/files/utils/localized-folder-name'
 import {trpcReact} from '@/trpc/trpc'
 import {firstNameFromFullName} from '@/utils/misc'
 
@@ -137,6 +138,11 @@ export function usePathSegments(): PathSegment[] {
 			// First level network share gets network-share type for NAS icon
 			if (isBrowsingNetworkStorage && i === 0) {
 				segmentType = 'network-share'
+			}
+
+			// The folders Titan makes in the account's home read in the UI's language
+			if (rootInfo.type === 'home' && !isOwnersUmbrel) {
+				segmentLabel = localizedFolderName(segmentUiPath, {homePath, t, fallback: segment})
 			}
 
 			// First level cloud segment is the account: provider logo + account label

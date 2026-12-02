@@ -51,6 +51,7 @@ import {CLOUD_DESTINATION_MISSING_ERROR, isOsJunkBasename, type DestinationRef} 
 import FileIndex, {type FileIndexRoot} from './file-index.ts'
 import type {PublishedFileRevision} from './file-index-enrichment.ts'
 import {lookupMimeType} from './mime.ts'
+import {HOME_FOLDER_NAMES, homeRootForUser, isHomeFolderPath, localizeHomeFolder} from './home-folder-names.ts'
 
 import type Umbreld from '../../index.ts'
 import {dataPoolPathPattern} from '../hardware/data-pools.ts'
@@ -296,7 +297,7 @@ export default class Files {
 		if (!isFavoritesInitialized) return
 
 		// Initialize default favorites
-		const defaultFavourites = ['/Home/Downloads', '/Home/Documents', '/Home/Photos', '/Home/Videos']
+		const defaultFavourites = HOME_FOLDER_NAMES.map((folder) => `/Home/${folder}`)
 		for (const favorite of defaultFavourites) {
 			await this.createDirectory(favorite).catch((error) =>
 				this.logger.error(`Failed to ensure directory '${favorite}' exists`, error),
@@ -333,6 +334,22 @@ export default class Files {
 		return userId === OWNER_USER_ID ? '/Trash' : `/Users/${userId}/Trash`
 	}
 
+	// The folders Titan makes in the account's home (Documents, Photos, …) as
+	// clients show them: named in the account's language, their paths untouched.
+	// Only for what is handed to clients; everything else works with the names on disk.
+	async localizeHomeFolders<T extends {path: string; name: string}>(
+		items: T[],
+		userId: string = OWNER_USER_ID,
+	): Promise<T[]> {
+		const homeRoot = homeRootForUser(userId)
+		if (!items.some((item) => isHomeFolderPath(item.path, homeRoot))) return items
+		const language = await this.#umbreld.user.getAccountLanguage(userId).catch((error) => {
+			this.logger.error(`Failed to read the language of account '${userId}'`, error)
+			return undefined
+		})
+		return items.map((item) => localizeHomeFolder(item, homeRoot, language))
+	}
+
 	// Create a member's home + trash directories with the default skeleton.
 	// Operates on physical paths directly since this is trusted setup code.
 	async createMemberDirectories(slug: string) {
@@ -340,7 +357,7 @@ export default class Files {
 		const home = this.#memberHomeDirectory(slug)
 		const trash = this.#memberTrashDirectory(slug)
 		const trashMeta = this.trashMetaDirectoryForUser(slug)
-		const skeleton = ['Downloads', 'Documents', 'Photos', 'Videos'].map((folder) => nodePath.join(home, folder))
+		const skeleton = HOME_FOLDER_NAMES.map((folder) => nodePath.join(home, folder))
 		for (const directory of [home, trash, trashMeta, ...skeleton]) {
 			await fse.ensureDir(directory)
 			await this.chownSystemPath(directory).catch(() => {})
@@ -909,8 +926,13 @@ export default class Files {
 			})
 		}
 
+		// The home folders read in the account's language: among the home's
+		// contents, and as the folder listed when it is one of them
+		const [directory] = await this.localizeHomeFolders([directoryDetails], userId)
+		files = await this.localizeHomeFolders(files, userId)
+
 		return {
-			...directoryDetails,
+			...directory,
 			files,
 			truncatedAt,
 		}

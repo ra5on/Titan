@@ -5,6 +5,7 @@ import {take} from 'remeda'
 import {LOADING_DASH} from '@/constants'
 // Files-specific utilities
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {useNavigate} from '@/features/files/hooks/use-navigate'
 import {FileSystemItem} from '@/features/files/types'
 import {cn} from '@/lib/utils'
@@ -199,6 +200,7 @@ export function FilesGridWidget({
 }: FilesGridWidgetProps) {
 	const {t} = useTranslation()
 	const {navigateToDirectory} = useNavigate()
+	const folderName = useLocalizedFolderName()
 	// Convert the raw paths into lightweight FileSystemItem stubs so that we can
 	// reuse the existing <FileItemIcon> component.
 	const gridItems = paths?.slice(0, 4).map(folderItem)
@@ -250,9 +252,9 @@ export function FilesGridWidget({
 								'min-w-0 truncate text-11 leading-tight font-medium text-white/90',
 								count >= 4 && 'max-w-full text-10 w-tall:text-11',
 							)}
-							title={item?.name}
+							title={item && folderName(item.path)}
 						>
-							{item?.name ?? LOADING_DASH}
+							{item ? folderName(item.path) : LOADING_DASH}
 						</span>
 					</button>
 				))
@@ -272,6 +274,7 @@ function CompactFavorites({
 	onOpen: (path: string) => void
 }) {
 	const {t} = useTranslation()
+	const folderName = useLocalizedFolderName()
 	if (paths?.length === 0) {
 		return (
 			<div className={cn(compactContainerClass, 'items-center justify-center text-center text-10 text-white/60')}>
@@ -289,8 +292,8 @@ function CompactFavorites({
 				<div key={path ?? i} className='grid place-items-center'>
 					{path && (
 						<button
-							aria-label={folderItem(path).name}
-							title={folderItem(path).name}
+							aria-label={folderName(path)}
+							title={folderName(path)}
 							onClick={() => onOpen(path)}
 							className='grid place-items-center rounded-8 transition-[filter] hover:brightness-125 active:brightness-95'
 						>

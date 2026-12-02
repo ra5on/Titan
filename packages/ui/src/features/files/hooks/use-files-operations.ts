@@ -4,6 +4,7 @@ import {AiOutlineFileExclamation} from 'react-icons/ai'
 
 import {toast} from '@/components/ui/toast'
 import {TRASH_PATH} from '@/features/files/constants'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {useIsFilesReadOnly} from '@/features/files/providers/files-capabilities-context'
 import {useFilesStore} from '@/features/files/store/use-files-store'
 import {transfers} from '@/features/files/transfers/transfers'
@@ -54,6 +55,7 @@ type ErrorToastFn = (message: string) => void
 
 export function useFilesOperations() {
 	const {t} = useTranslation()
+	const folderName = useLocalizedFolderName()
 	// if read-only, we return the operations without doing anything
 	const isReadOnly = useIsFilesReadOnly()
 	const utils = trpcReact.useUtils()
@@ -171,7 +173,7 @@ export function useFilesOperations() {
 			const destinationName =
 				operationType === 'restore'
 					? t('files-collision.destination.original-location')
-					: `"${splitFileName(targetDirectory?.split('/').pop() || '').name}"`
+					: `"${splitFileName(folderName(targetDirectory ?? '')).name}"`
 
 			let decision: 'replace' | 'keep-both' | 'skip' = 'skip'
 			try {
@@ -624,7 +626,8 @@ export function useFilesOperations() {
 		if (isReadOnly) return []
 		// Fetch destination once
 		const listing = await utils.files.list.fetch({path: toDirectory, limit: 10000})
-		const existing = new Set(listing.files.map((f) => f.name))
+		// By the names on disk: a home folder's `name` reads in the account's language
+		const existing = new Set(listing.files.map((f) => f.path.split('/').pop() || f.name))
 
 		const collisionPaths = fromPaths.filter((p) => existing.has(p.split('/').pop() || ''))
 		let applyToAll = false
@@ -647,7 +650,7 @@ export function useFilesOperations() {
 					const result = await confirm({
 						title: t('files-collision.title', {
 							itemName: base,
-							destinationName: `"${toDirectory.split('/').pop() || ''}"`,
+							destinationName: `"${folderName(toDirectory)}"`,
 						}),
 						message: t('files-collision.message'),
 						actions: [

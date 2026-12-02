@@ -201,14 +201,16 @@ export class TransferQueue {
 		this.#mutate(() => {
 			batch = this.#createBatch(kind, destination)
 			for (const source of sources) {
+				// It lands under its name on disk: a home folder's `name` reads in the account's language
+				const name = source.path.split('/').pop() || source.name
 				const item = this.#createItem({
 					batchId: batch.id,
 					kind,
-					name: source.name,
+					name,
 					type: source.type,
 					size: source.size,
 					sourcePath: source.path,
-					path: `${destination === '/' ? '' : destination}/${source.name}`,
+					path: `${destination === '/' ? '' : destination}/${name}`,
 					destinationDirectory: destination,
 				})
 				itemIds.push(item.id)

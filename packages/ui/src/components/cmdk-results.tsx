@@ -4,6 +4,7 @@ import {useTranslation} from 'react-i18next'
 
 import {AppIcon} from '@/components/app-icon'
 import {CommandItem, CommandList} from '@/components/ui/command'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {ItemThumbnail, tintColor} from '@/features/photos/components/listing/item-thumbnail'
 import {formatMoment} from '@/features/search/format'
 import {isContentMatch, MatchGlyph} from '@/features/search/match-glyph'
@@ -195,6 +196,7 @@ function Tile({item}: {item: CmdkItem}) {
 // in it leads that line with a glyph for how (see MatchGlyph).
 function ResultRow({item}: {item: CmdkItem}) {
 	const glyphId = useId()
+	const folderName = useLocalizedFolderName()
 	const match = item.result?.match
 	return (
 		<CommandItem
@@ -212,7 +214,7 @@ function ResultRow({item}: {item: CmdkItem}) {
 				{item.result && (
 					<span className='flex items-center gap-1 text-12 leading-[17px] font-normal text-white/45'>
 						<MatchGlyph match={match} id={glyphId} />
-						<SearchMatchLine result={item.result} className='min-w-0 flex-1' />
+						<SearchMatchLine result={item.result} className='min-w-0 flex-1' folderName={folderName} />
 					</span>
 				)}
 			</span>
@@ -222,6 +224,7 @@ function ResultRow({item}: {item: CmdkItem}) {
 
 function PhotoTile({item}: {item: CmdkItem}) {
 	const glyphId = useId()
+	const folderName = useLocalizedFolderName()
 	if (!item.photo) return null
 	const {kind, durationMs} = item.photo
 	const moment = item.result?.moment
@@ -262,7 +265,7 @@ function PhotoTile({item}: {item: CmdkItem}) {
 					<span className='max-w-[45%] shrink-0 truncate font-medium text-white/75'>{item.title}</span>
 					<span className='flex min-w-0 flex-1 items-center gap-1 text-white/45'>
 						<MatchGlyph match={match} id={glyphId} />
-						<SearchMatchLine result={item.result} className='min-w-0 flex-1' />
+						<SearchMatchLine result={item.result} className='min-w-0 flex-1' folderName={folderName} />
 					</span>
 				</span>
 			)}

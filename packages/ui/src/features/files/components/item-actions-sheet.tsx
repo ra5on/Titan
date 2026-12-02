@@ -5,6 +5,7 @@ import {useTranslation} from 'react-i18next'
 import {Drawer, DrawerContent, DrawerDescription, DrawerTitle} from '@/components/ui/drawer'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
 import {availableActions, useItemActions, type ItemAction} from '@/features/files/hooks/use-item-actions'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {useFilesStore} from '@/features/files/store/use-files-store'
 import type {FileSystemItem} from '@/features/files/types'
 import {fileTypeLabel} from '@/features/files/utils/file-type-label'
@@ -161,6 +162,7 @@ export function ItemActionsSheet() {
 function ItemHeader({item}: {item: FileSystemItem}) {
 	const {t} = useTranslation()
 	const [languageCode] = useLanguage()
+	const folderName = useLocalizedFolderName()
 	const details = [
 		item.type === 'directory' ? t('files-type.directory') : fileTypeLabel(item, t),
 		item.size != null && (item.type !== 'directory' || item.size > 0) ? formatFilesystemSize(item.size) : undefined,
@@ -171,7 +173,9 @@ function ItemHeader({item}: {item: FileSystemItem}) {
 		<div className='flex items-center gap-3.5 px-1'>
 			<FileItemIcon item={item} className='size-12 shrink-0' thumbnailFit='hug' />
 			<div className='min-w-0 flex-1'>
-				<DrawerTitle className='line-clamp-2 text-17 leading-snug break-words'>{item.name}</DrawerTitle>
+				<DrawerTitle className='line-clamp-2 text-17 leading-snug break-words'>
+					{item.type === 'directory' ? folderName(item.path, item.name) : item.name}
+				</DrawerTitle>
 				{/* Set out as a row's own details are (see ListViewFileItem) */}
 				<DrawerDescription className='mt-1 truncate'>{details.join(' - ')}</DrawerDescription>
 			</div>

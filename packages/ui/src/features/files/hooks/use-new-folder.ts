@@ -125,6 +125,7 @@ export function useNewFolder() {
 
 // This is a best-effort check as it only compares against the currently loaded items.
 function isNameAvailable(name: string, existingItems: FileSystemItem[]) {
-	const existingNames = new Set(existingItems.map((item) => item.name))
+	// By the names on disk: a home folder's `name` reads in the account's language
+	const existingNames = new Set(existingItems.map((item) => item.path.split('/').pop()))
 	return !existingNames.has(name)
 }

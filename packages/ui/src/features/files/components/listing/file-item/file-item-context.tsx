@@ -3,6 +3,7 @@ import {useTranslation} from 'react-i18next'
 
 import {useHomePath} from '@/features/files/hooks/use-home-path'
 import {useItemClick} from '@/features/files/hooks/use-item-click'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {useNavigate} from '@/features/files/hooks/use-navigate'
 import {usePreferences} from '@/features/files/hooks/use-preferences'
 import type {ViewPreferences} from '@/features/files/types'
@@ -19,6 +20,8 @@ type FileItemContextValue = {
 	showLocation: boolean
 	// Where an item lives, as that listing says it: "Home › Documents"
 	locationOf: (path: string) => string
+	// What to call a folder on screen: a home folder in the UI's language (see localizedFolderName)
+	folderName: (path: string, fallback?: string) => string
 }
 
 const FileItemContext = createContext<FileItemContextValue | null>(null)
@@ -35,6 +38,7 @@ export function FileItemProvider({children, gridItemWidth = 128}: {children: Rea
 	const {preferences} = usePreferences()
 	const {isBrowsingSearch, isBrowsingRecents} = useNavigate()
 	const homePath = useHomePath()
+	const folderName = useLocalizedFolderName()
 	const locationOf = useCallback(
 		(path: string) =>
 			formatLocation(path, {
@@ -46,8 +50,9 @@ export function FileItemProvider({children, gridItemWidth = 128}: {children: Rea
 					network: t('files-sidebar.network'),
 					trash: t('files-sidebar.trash'),
 				},
+				folderName,
 			}),
-		[homePath, t],
+		[homePath, t, folderName],
 	)
 
 	// The click handlers are rebuilt on most renders (the operations behind
@@ -70,8 +75,8 @@ export function FileItemProvider({children, gridItemWidth = 128}: {children: Rea
 	const view = preferences?.view
 	const showLocation = isBrowsingSearch || isBrowsingRecents
 	const value = useMemo(
-		() => ({handleClick, handleDoubleClick, view, gridItemWidth, showLocation, locationOf}),
-		[handleClick, handleDoubleClick, view, gridItemWidth, showLocation, locationOf],
+		() => ({handleClick, handleDoubleClick, view, gridItemWidth, showLocation, locationOf, folderName}),
+		[handleClick, handleDoubleClick, view, gridItemWidth, showLocation, locationOf, folderName],
 	)
 
 	return <FileItemContext value={value}>{children}</FileItemContext>

@@ -32,6 +32,7 @@ import {useFilesOperations} from '@/features/files/hooks/use-files-operations'
 import {useIsMember} from '@/features/files/hooks/use-home-path'
 import {useItemClick} from '@/features/files/hooks/use-item-click'
 import {useListDirectory} from '@/features/files/hooks/use-list-directory'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {useMemberShares} from '@/features/files/hooks/use-member-shares'
 import {useNavigate as useFilesNavigate} from '@/features/files/hooks/use-navigate'
 import {useNetworkStorage} from '@/features/files/hooks/use-network-storage'
@@ -84,6 +85,7 @@ export function useItemActions() {
 
 function useActionsOnSelection() {
 	const {t} = useTranslation()
+	const folderName = useLocalizedFolderName()
 	const isReadOnly = useIsFilesReadOnly()
 	const isMember = useIsMember()
 	const navigate = useNavigate()
@@ -218,7 +220,11 @@ function useActionsOnSelection() {
 
 	const openDialogFor = (dialog: 'files-share-info' | 'files-share-users') => () =>
 		navigate({
-			search: addLinkSearchParams({dialog, [`${dialog}-name`]: item.name, [`${dialog}-path`]: item.path}),
+			search: addLinkSearchParams({
+				dialog,
+				[`${dialog}-name`]: folderName(item.path, item.name),
+				[`${dialog}-path`]: item.path,
+			}),
 		})
 
 	// Cloud verbs when the selected folder is a download destination.
@@ -230,7 +236,7 @@ function useActionsOnSelection() {
 		if (!itemCloud) return
 		try {
 			await confirm({
-				title: t('files-cloud.remove-confirm-title', {folder: item.name}),
+				title: t('files-cloud.remove-confirm-title', {folder: folderName(item.path, item.name)}),
 				message: t('files-cloud.remove-confirm-message'),
 				actions: [
 					{label: t('files-cloud.remove-confirm-action'), value: 'remove', variant: 'destructive'},

@@ -86,7 +86,7 @@ export function DirectoryListing() {
 		const ext = '.txt'
 		let name = baseName + ext
 		// Find a unique name
-		const existingNames = new Set((listing?.items ?? []).map((item) => item.name))
+		const existingNames = new Set((listing?.items ?? []).map((item) => item.path.split('/').pop()))
 		if (existingNames.has(name)) {
 			let index = 2
 			while (existingNames.has(`${baseName} (${index})${ext}`)) index++

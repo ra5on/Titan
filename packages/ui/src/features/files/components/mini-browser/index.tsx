@@ -13,6 +13,7 @@ import activeNasIcon from '@/features/files/assets/nas-icon-active.png'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
 import {EXTERNAL_STORAGE_PATH, NETWORK_STORAGE_PATH} from '@/features/files/constants'
 import {useListDirectory} from '@/features/files/hooks/use-list-directory'
+import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import type {FileSystemItem} from '@/features/files/types'
 import {getFilesErrorMessage} from '@/features/files/utils/error-messages'
 import {formatFilesystemSize} from '@/features/files/utils/format-filesystem-size'
@@ -499,6 +500,7 @@ function Node({
 	const [expanded, setExpanded] = useState(false)
 	const userInteractedRef = useRef(false)
 	const maxIndentLevels = useMaxIndentLevels(showSizes)
+	const folderName = useLocalizedFolderName()
 
 	const toggle = async () => {
 		userInteractedRef.current = true
@@ -582,7 +584,11 @@ function Node({
 				/>
 				<FileItemIcon item={entry} className='size-5' />
 				<span className='min-w-0 flex-1 truncate text-sm' title={entry.path}>
-					{depth > maxIndentLevels ? formatCompactPath(entry.path, PATH_ANCESTORS_TO_SHOW) : entry.name}
+					{depth > maxIndentLevels
+						? formatCompactPath(entry.path, PATH_ANCESTORS_TO_SHOW)
+						: entry.type === 'directory'
+							? folderName(entry.path, entry.name)
+							: entry.name}
 				</span>
 				{/* Folder sizes come from the index, so one that isn't indexed yet says
 				    nothing, and neither does anything empty */}

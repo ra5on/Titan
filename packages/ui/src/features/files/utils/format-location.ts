@@ -8,7 +8,13 @@ export function formatLocation(
 	{
 		homePath,
 		labels,
-	}: {homePath: string; labels: {home: string; apps: string; machines: string; network: string; trash: string}},
+		folderName,
+	}: {
+		homePath: string
+		labels: {home: string; apps: string; machines: string; network: string; trash: string}
+		// What to call a folder in the account's own home, by its path (see localizedFolderName)
+		folderName?: (path: string) => string
+	},
 ): string {
 	const parent = path.slice(0, path.lastIndexOf('/')) || '/'
 	const roots: [string, string][] = [
@@ -22,7 +28,12 @@ export function formatLocation(
 	for (const [root, label] of roots) {
 		if (parent === root) return label
 		if (parent.startsWith(`${root}/`)) {
-			return [label, ...parent.slice(root.length).split('/').filter(Boolean)].join(' › ')
+			const segments = parent.slice(root.length).split('/').filter(Boolean)
+			const names =
+				root === homePath && folderName
+					? segments.map((_, index) => folderName([root, ...segments.slice(0, index + 1)].join('/')))
+					: segments
+			return [label, ...names].join(' › ')
 		}
 	}
 	// External drives and anything else are named by their own folders (/External/<drive>/…)

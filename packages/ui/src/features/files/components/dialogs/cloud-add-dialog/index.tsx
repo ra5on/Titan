@@ -336,7 +336,8 @@ export default function CloudAddDialog() {
 		async (path: string) => {
 			try {
 				const result = await utils.client.files.list.query({path, limit: 10_000})
-				return new Set(result.files.map(({name}) => name))
+				// By the names on disk: a home folder's `name` reads in the account's language
+				return new Set(result.files.map(({path, name}) => path.split('/').pop() || name))
 			} catch {
 				return new Set<string>()
 			}
