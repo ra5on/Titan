@@ -405,6 +405,8 @@ export default class Files {
 		userId: string = OWNER_USER_ID,
 	): Promise<T[]> {
 		const homeRoot = homeRootForUser(userId)
+		// Only items right in the home can be home folders; anything else needs no store read
+		if (!items.some((item) => nodePath.posix.dirname(item.path) === homeRoot)) return items
 		const folders = await this.homeFolders(userId).catch((error) => {
 			this.logger.error(`Failed to read the home folders of account '${userId}'`, error)
 			return homeFoldersOrLegacy(undefined)
