@@ -64,7 +64,7 @@ Als Eigentümer kannst du die Weboberfläche einer laufenden Docker-App im Titan
 | Funktion | Verwendung und Voraussetzungen |
 | --- | --- |
 | Vorhandenes QCOW2-Abbild | Lege die eigenständige `.qcow2`-Datei in Titan ab und wähle sie beim Anlegen der VM aus. Ein komprimiertes Home-Assistant-OS-Abbild für KVM/OVA muss vorher entpackt werden. Der Import arbeitet mit einer Kopie. Images mit externen Daten- oder Basisdateien werden abgewiesen. |
-| Autostart | Aktiviere pro VM die Einstellung **Autostart**, damit Titan sie beim Systemstart startet. |
+| Autostart | Neue VMs starten standardmäßig nicht mit Titan. Aktiviere pro VM die Einstellung **Autostart**, damit Titan sie beim Systemstart startet. |
 | Ordner teilen | Wähle einen Ordner aus deinem persönlichen Home-Verzeichnis und vergib einen Freigabenamen. Der Gast braucht einen virtiofs-Treiber. In einem Linux-Gast lässt sich beispielsweise die Freigabe `medien` auf ein vorhandenes Verzeichnis mit `mount -t virtiofs medien /mnt/medien` einhängen. Freigaben sind standardmäßig schreibgeschützt. |
 | USB-Geräte | Weise einen USB-Port der VM zu. Das ist unter anderem für Zigbee-Adapter und den Coral USB Accelerator vorgesehen. Der Coral-Stick wechselt beim Laden seiner Firmware die USB-Kennung. Die Zuordnung orientiert sich am physischen Anschluss. |
 | iGPU, NVIDIA-/AMD-GPU, NPU | Der Host braucht KVM und eine aktive IOMMU. Das Gerät muss als unterstützte PCI-Funktion sichtbar und seine vollständige, geeignete IOMMU-Gruppe für `vfio-pci` vorbereitet sein. Ein direkt zugewiesenes Gerät steht dem Gast exklusiv zur Verfügung. Änderungen an der PCI-Zuordnung werden beim nächsten VM-Start wirksam. |

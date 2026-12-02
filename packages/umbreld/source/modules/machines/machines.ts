@@ -1156,7 +1156,10 @@ export default class Machines {
 				await this.#guestApi.start()
 				this.#libvirtActivated = true
 				for (const definition of await this.#store.list()) {
-					if (!(definition.autostartOnBoot ?? definition.autostart) || definition.installSource) continue
+					// A machine that was running its first-boot setup resumes it, whatever its boot preference
+					const resumesSetup = definition.firstBootSetup !== undefined && definition.autostart
+					const startsOnBoot = resumesSetup || (definition.autostartOnBoot ?? definition.autostart)
+					if (!startsOnBoot || definition.installSource) continue
 					void this.startMachine(definition.id).catch((error) =>
 						this.logger.error(`Failed to autostart machine ${definition.id}`, error),
 					)
@@ -2389,7 +2392,8 @@ export default class Machines {
 			memoryMb: sourceImage?.fixedMemoryMb ?? memoryGb * 1_024,
 			username: unattended ? username : undefined,
 			autostart: true,
-			autostartOnBoot: autostart,
+			// New machines only start with Titan when asked to
+			autostartOnBoot: autostart ?? false,
 			pinned: false,
 			createdAt: Date.now(),
 			firstBootSetup: firstBootToken

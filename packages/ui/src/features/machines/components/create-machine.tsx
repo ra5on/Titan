@@ -103,7 +103,7 @@ export default function CreateMachine() {
 	const [diskBus, setDiskBus] = useState<'virtio' | 'sata'>('virtio')
 	const [diskDirectory, setDiskDirectory] = useState<string>()
 	const [networkMode, setNetworkMode] = useState<MachineNetworkMode>('nat')
-	const [autostart, setAutostart] = useState(true)
+	const [autostart, setAutostart] = useState(false)
 	const [advancedOpen, setAdvancedOpen] = useState(false)
 	const [diskBrowserOpen, setDiskBrowserOpen] = useState(false)
 	const [isCreating, setIsCreating] = useState(false)

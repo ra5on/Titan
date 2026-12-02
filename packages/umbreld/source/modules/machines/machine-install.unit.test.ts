@@ -1011,6 +1011,9 @@ describe('background machine installation', () => {
 		})
 		await pWaitFor(async () => (await machines.list()).some(({id, state}) => id === machine.id && state === 'running'))
 
+		// A machine created without a preference doesn't start with Titan
+		expect((await machines.list()).find(({id}) => id === machine.id)?.autostart).toBe(false)
+		await machines.updateSettings(machine.id, {autostart: true})
 		expect((await machines.list()).find(({id}) => id === machine.id)?.autostart).toBe(true)
 		await machines.updateSettings(machine.id, {autostart: false})
 		await machines.restartMachine(machine.id)
