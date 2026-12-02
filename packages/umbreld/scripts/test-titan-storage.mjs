@@ -68,15 +68,35 @@ if (phase === 'shutdown') {
 	const boot = (await client.hardware.internalStorage.getDevices.query()).find(({isSystemDrive}) => isSystemDrive)
 	assert.ok(boot?.id)
 	await assert.rejects(
-		client.hardware.dataPools.create.mutate({name: 'Systemschutz', devices: [boot.id, disks[0]], confirmed: true}),
+		client.hardware.dataPools.create.mutate({
+			name: 'Systemschutz',
+			layout: 'mirror',
+			devices: [boot.id, disks[0]],
+			confirmed: true,
+		}),
 		/data-pool-disks-unavailable/,
 	)
-	await client.hardware.dataPools.create.mutate({name: 'VMs', devices: [disks[0], disks[1]], confirmed: true})
+	await client.hardware.dataPools.create.mutate({
+		name: 'VMs',
+		layout: 'mirror',
+		devices: [disks[0], disks[1]],
+		confirmed: true,
+	})
 	await assert.rejects(
-		client.hardware.dataPools.create.mutate({name: 'Doppelbelegung', devices: [disks[0], disks[2]], confirmed: true}),
+		client.hardware.dataPools.create.mutate({
+			name: 'Doppelbelegung',
+			layout: 'mirror',
+			devices: [disks[0], disks[2]],
+			confirmed: true,
+		}),
 		/data-pool-disks-unavailable/,
 	)
-	await client.hardware.dataPools.create.mutate({name: 'Dateien', devices: [disks[2], disks[3]], confirmed: true})
+	await client.hardware.dataPools.create.mutate({
+		name: 'Dateien',
+		layout: 'mirror',
+		devices: [disks[2], disks[3]],
+		confirmed: true,
+	})
 	const pools = await client.hardware.dataPools.list.query()
 	assert.equal(pools.length, 2)
 	assert.ok(pools.every(({mounted, health}) => mounted && health === 'ONLINE'))
@@ -202,6 +222,21 @@ if (phase === 'shutdown') {
 	)
 	assert.deepEqual(await client.hardware.dataPools.leftoverDisks.query(), [])
 	console.log('Cleared the disks of a forgotten pool for reuse')
+
+	// A pool on one disk becomes a mirror once a second disk is attached
+	const [single, addition] = forgotten.devices
+	await client.hardware.dataPools.create.mutate({name: 'Einzeln', layout: 'single', devices: [single], confirmed: true})
+	const created = (await client.hardware.dataPools.list.query()).find(({name}) => name === 'Einzeln')
+	assert.equal(created?.layout, 'single')
+	await client.hardware.dataPools.addMirror.mutate({id: created.id, device: addition, confirmed: true})
+	const mirrored = await waitFor(async () => {
+		const pool = (await client.hardware.dataPools.list.query()).find(({id}) => id === created.id)
+		return pool?.health === 'ONLINE' && !pool.rebuilding && pool
+	}, 'The added mirror did not finish rebuilding')
+	assert.equal(mirrored.layout, 'mirror')
+	assert.deepEqual(mirrored.devices, [single, addition])
+	await client.hardware.dataPools.remove.mutate({id: created.id, name: 'Einzeln', confirmed: true})
+	console.log('Turned a single-disk pool into a mirror and deleted it')
 } else {
 	throw new Error('Invalid storage test phase')
 }
