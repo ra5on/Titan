@@ -1,0 +1,462 @@
+import {createHash} from 'node:crypto'
+import os from 'node:os'
+import nodePath from 'node:path'
+
+import fse from 'fs-extra'
+import yaml from 'js-yaml'
+import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
+
+import type Umbreld from '../../index.ts'
+import FileStore from '../utilities/file-store.ts'
+import {
+	PHOTOS_SOURCES_TABLE_SQL,
+	SELECT_SCOPE_PATHS_SQL,
+	type ScopePathsDatabase,
+	UPDATE_SCOPE_PATHS_SQL,
+	decideHomeFolder,
+	hasTrashClaims,
+	homeFolderRenames,
+	migrateHomeFolders,
+	planHomeFolders,
+	rewriteAppSettings,
+	rewriteMachineDefinitions,
+	rewritePhotosScopePaths,
+	rewriteStorePaths,
+	rewriteTrashMeta,
+} from './home-folder-migration.ts'
+import {legacyHomeFolderNames} from './home-folder-names.ts'
+
+const german = {downloads: 'Downloads', documents: 'Dokumente', photos: 'Fotos', videos: 'Videos'}
+const ownerRenames = [
+	{from: '/Home/Documents', to: '/Home/Dokumente'},
+	{from: '/Home/Photos', to: '/Home/Fotos'},
+]
+
+let directory: string
+beforeEach(async () => {
+	directory = await fse.mkdtemp(nodePath.join(os.tmpdir(), 'titan-home-folders-'))
+})
+afterEach(async () => {
+	await fse.remove(directory)
+})
+
+describe('decideHomeFolder()', () => {
+	test('renames the English folder, adopts or makes the new one, and never replaces one', () => {
+		expect(decideHomeFolder({legacyExists: true, targetExists: false})).toBe('rename')
+		expect(decideHomeFolder({legacyExists: true, targetExists: true})).toBe('conflict')
+		expect(decideHomeFolder({legacyExists: false, targetExists: true})).toBe('adopt')
+		expect(decideHomeFolder({legacyExists: false, targetExists: false})).toBe('create')
+	})
+})
+
+describe('planHomeFolders()', () => {
+	test('renames Documents and Photos of a German account', () => {
+		const existing = new Set(['Documents', 'Photos', 'Videos', 'Downloads'])
+		const {folders, steps} = planHomeFolders('de', (name) => existing.has(name))
+		expect(folders).toStrictEqual(german)
+		expect(steps).toStrictEqual([
+			{role: 'documents', decision: 'rename', from: 'Documents', to: 'Dokumente'},
+			{role: 'photos', decision: 'rename', from: 'Photos', to: 'Fotos'},
+		])
+		expect(homeFolderRenames('0', steps)).toStrictEqual(ownerRenames)
+		expect(homeFolderRenames('Anna', steps)).toStrictEqual([
+			{from: '/Users/Anna/Documents', to: '/Users/Anna/Dokumente'},
+			{from: '/Users/Anna/Photos', to: '/Users/Anna/Fotos'},
+		])
+	})
+
+	test("keeps the English folder for a role whose German name is the user's own folder", () => {
+		const existing = new Set(['Documents', 'Dokumente', 'Photos'])
+		const {folders, steps} = planHomeFolders('de-DE', (name) => existing.has(name))
+		expect(folders).toStrictEqual({...german, documents: 'Documents'})
+		expect(steps.map(({decision}) => decision)).toStrictEqual(['conflict', 'rename'])
+		expect(homeFolderRenames('0', steps)).toStrictEqual([{from: '/Home/Photos', to: '/Home/Fotos'}])
+	})
+
+	test('adopts folders a start stopped half way already renamed, and makes missing ones', () => {
+		const existing = new Set(['Dokumente'])
+		const {folders, steps} = planHomeFolders('de', (name) => existing.has(name))
+		expect(folders).toStrictEqual(german)
+		expect(steps.map(({decision}) => decision)).toStrictEqual(['adopt', 'create'])
+		// Paths still pointing at the English names follow along
+		expect(homeFolderRenames('0', steps)).toStrictEqual(ownerRenames)
+	})
+
+	test('leaves English accounts as they are', () => {
+		expect(planHomeFolders('en', () => true)).toStrictEqual({folders: legacyHomeFolderNames, steps: []})
+		expect(planHomeFolders(undefined, () => true).steps).toStrictEqual([])
+	})
+})
+
+describe('rewriteStorePaths()', () => {
+	test('moves every stored path into the renamed folders along', () => {
+		const store = {
+			files: {
+				favorites: ['/Home/Downloads', '/Home/Documents', '/Home/Photos/Holiday'],
+				shares: [
+					{name: 'Documents', path: '/Home/Documents'},
+					{name: 'Anna', path: '/Users/Anna', userId: 'Anna'},
+				],
+				memberShares: [{path: '/Home/Photos/Family', sharedWith: 'all'}],
+				cloud: {
+					accounts: [],
+					syncs: [
+						{id: 'a', destination: {path: '/Home/Documents/Drive'}},
+						{id: 'b', destination: {path: '/External/x'}},
+					],
+				},
+				networkStorage: [],
+			},
+			members: [
+				{id: 'Anna', favorites: ['/Users/Anna/Photos', '/Home/Documents/Shared']},
+				{id: 'Bob', deleted: true},
+			],
+			backups: {repositories: [], ignore: ['/Home/Documents/Cache', '/Home/Downloads']},
+			mcp: {enabled: true, tokens: {}, permissions: {files: ['/Home/Photos', '/External/Disk']}},
+		}
+		expect(rewriteStorePaths(store, [...ownerRenames, {from: '/Users/Anna/Photos', to: '/Users/Anna/Fotos'}])).toBe(
+			true,
+		)
+		expect(store.files.favorites).toStrictEqual(['/Home/Downloads', '/Home/Dokumente', '/Home/Fotos/Holiday'])
+		// The share keeps its name
+		expect(store.files.shares[0]).toStrictEqual({name: 'Documents', path: '/Home/Dokumente'})
+		expect(store.files.shares[1].path).toBe('/Users/Anna')
+		expect(store.files.memberShares[0].path).toBe('/Home/Fotos/Family')
+		expect(store.files.cloud.syncs.map(({destination}) => destination.path)).toStrictEqual([
+			'/Home/Dokumente/Drive',
+			'/External/x',
+		])
+		expect(store.members[0].favorites).toStrictEqual(['/Users/Anna/Fotos', '/Home/Dokumente/Shared'])
+		expect(store.backups.ignore).toStrictEqual(['/Home/Dokumente/Cache', '/Home/Downloads'])
+		expect(store.mcp.permissions.files).toStrictEqual(['/Home/Fotos', '/External/Disk'])
+
+		// Running it again changes nothing
+		const once = structuredClone(store)
+		expect(rewriteStorePaths(store, ownerRenames)).toBe(false)
+		expect(store).toStrictEqual(once)
+	})
+
+	test('copes with a store that has little in it', () => {
+		const store = {mcp: {permissions: {files: 'all'}}}
+		expect(rewriteStorePaths(store, ownerRenames)).toBe(false)
+		expect(rewriteStorePaths({}, ownerRenames)).toBe(false)
+		expect(store.mcp.permissions.files).toBe('all')
+	})
+})
+
+describe('per-file stores', () => {
+	test('rewrites the folders apps are given', async () => {
+		const settingsPath = nodePath.join(directory, 'app-data/immich/settings.yml')
+		await fse.outputFile(
+			settingsPath,
+			yaml.dump({
+				autoStart: true,
+				customMounts: [{serviceName: 'server', targetPath: '/photos', sourcePath: '/Home/Photos', readOnly: true}],
+				folderAccess: [
+					{id: 'library', sourcePath: '/Home/Documents/Library'},
+					{id: 'other', sourcePath: '/External/Disk'},
+				],
+			}),
+		)
+		await fse.chmod(settingsPath, 0o640)
+		await fse.outputFile(nodePath.join(directory, 'app-data/other/settings.yml'), yaml.dump({autoStart: false}))
+		await fse.ensureDir(nodePath.join(directory, 'app-data/no-settings'))
+
+		expect(await rewriteAppSettings(directory, ownerRenames)).toStrictEqual(['immich'])
+		const settings = yaml.load(await fse.readFile(settingsPath, 'utf8')) as any
+		expect(settings.autoStart).toBe(true)
+		expect(settings.customMounts[0].sourcePath).toBe('/Home/Fotos')
+		expect(settings.folderAccess.map(({sourcePath}: {sourcePath: string}) => sourcePath)).toStrictEqual([
+			'/Home/Dokumente/Library',
+			'/External/Disk',
+		])
+		expect((await fse.stat(settingsPath)).mode & 0o777).toBe(0o640)
+		expect(await rewriteAppSettings(directory, ownerRenames)).toStrictEqual([])
+		expect(await rewriteAppSettings(nodePath.join(directory, 'missing'), ownerRenames)).toStrictEqual([])
+	})
+
+	test("rewrites machines' shared folders and install images", async () => {
+		const definitionPath = nodePath.join(directory, 'machines/vm1/machine.yaml')
+		await fse.outputFile(
+			definitionPath,
+			yaml.dump({
+				id: 'vm1',
+				folderShares: [{path: '/Home/Documents/Shared', tag: 'docs', readOnly: false}],
+				installSource: {imagePath: '/Home/Downloads/debian.iso'},
+			}),
+			{mode: 0o600},
+		)
+		const isoPath = nodePath.join(directory, 'machines/vm2/machine.yaml')
+		await fse.outputFile(isoPath, yaml.dump({id: 'vm2', installSource: {imagePath: '/Home/Documents/os.iso'}}))
+		// A machine still being made is left alone
+		await fse.outputFile(
+			nodePath.join(directory, 'machines/.staging/machine.yaml'),
+			yaml.dump({folderShares: [{path: '/Home/Documents'}]}),
+		)
+
+		expect((await rewriteMachineDefinitions(directory, ownerRenames)).sort()).toStrictEqual(['vm1', 'vm2'])
+		const definition = yaml.load(await fse.readFile(definitionPath, 'utf8')) as any
+		expect(definition.folderShares[0]).toStrictEqual({path: '/Home/Dokumente/Shared', tag: 'docs', readOnly: false})
+		expect(definition.installSource.imagePath).toBe('/Home/Downloads/debian.iso')
+		expect((yaml.load(await fse.readFile(isoPath, 'utf8')) as any).installSource.imagePath).toBe(
+			'/Home/Dokumente/os.iso',
+		)
+		expect((await fse.stat(definitionPath)).mode & 0o777).toBe(0o600)
+		expect(await fse.readFile(nodePath.join(directory, 'machines/.staging/machine.yaml'), 'utf8')).toContain(
+			'/Home/Documents',
+		)
+	})
+
+	test('rewrites where trashed items go back to, for the owner and members', async () => {
+		await fse.outputJson(nodePath.join(directory, 'trash-meta/report.pdf.json'), {path: '/Home/Documents/report.pdf'})
+		await fse.outputJson(nodePath.join(directory, 'trash-meta/notes.txt.json'), {path: '/Home/notes.txt'})
+		await fse.outputFile(nodePath.join(directory, 'trash-meta/broken.json'), '{')
+		await fse.outputJson(nodePath.join(directory, 'members/Anna/trash-meta/beach.jpg.json'), {
+			path: '/Users/Anna/Photos/beach.jpg',
+		})
+		const renames = [...ownerRenames, {from: '/Users/Anna/Photos', to: '/Users/Anna/Fotos'}]
+
+		expect(await rewriteTrashMeta(directory, renames)).toBe(2)
+		expect(await fse.readJson(nodePath.join(directory, 'trash-meta/report.pdf.json'))).toStrictEqual({
+			path: '/Home/Dokumente/report.pdf',
+		})
+		expect(await fse.readJson(nodePath.join(directory, 'trash-meta/notes.txt.json'))).toStrictEqual({
+			path: '/Home/notes.txt',
+		})
+		expect(await fse.readJson(nodePath.join(directory, 'members/Anna/trash-meta/beach.jpg.json'))).toStrictEqual({
+			path: '/Users/Anna/Fotos/beach.jpg',
+		})
+		expect(await rewriteTrashMeta(directory, renames)).toBe(0)
+	})
+})
+
+describe('rewritePhotosScopePaths()', () => {
+	function fakeDatabase(rows: {id: string; account_id: string; scope_paths: string}[], {hasTable = true} = {}) {
+		const statements: string[] = []
+		const updates: unknown[][] = []
+		const database: ScopePathsDatabase = {
+			exec: (sql) => statements.push(sql),
+			prepare: (sql) => ({
+				all: () => {
+					if (sql === PHOTOS_SOURCES_TABLE_SQL) return hasTable ? [{name: 'photos_sources'}] : []
+					if (sql === SELECT_SCOPE_PATHS_SQL) return rows
+					throw new Error(`Unexpected query ${sql}`)
+				},
+				run: (...parameters) => {
+					if (sql !== UPDATE_SCOPE_PATHS_SQL) throw new Error(`Unexpected statement ${sql}`)
+					updates.push(parameters)
+					if (parameters[1] === 'fail') throw new Error('disk full')
+				},
+			}),
+		}
+		return {database, statements, updates}
+	}
+
+	test('rewrites the folders a source shows or leaves out, in one transaction', () => {
+		const {database, statements, updates} = fakeDatabase([
+			{id: 'umbrel-0', account_id: '0', scope_paths: JSON.stringify(['/Home/Photos', '/Home/Downloads'])},
+			{id: 'umbrel-anna', account_id: 'Anna', scope_paths: JSON.stringify(['/Users/Anna/Pictures'])},
+			{id: 'broken', account_id: '0', scope_paths: 'not json'},
+		])
+		expect(rewritePhotosScopePaths(database, ownerRenames)).toBe(1)
+		expect(updates).toStrictEqual([[JSON.stringify(['/Home/Fotos', '/Home/Downloads']), 'umbrel-0', '0']])
+		expect(statements).toStrictEqual(['BEGIN IMMEDIATE', 'COMMIT'])
+	})
+
+	test('rolls back when an update fails', () => {
+		const {database, statements} = fakeDatabase([
+			{id: 'fail', account_id: '0', scope_paths: JSON.stringify(['/Home/Photos'])},
+		])
+		expect(() => rewritePhotosScopePaths(database, ownerRenames)).toThrow('disk full')
+		expect(statements).toStrictEqual(['BEGIN IMMEDIATE', 'ROLLBACK'])
+	})
+
+	test('does nothing in a database without Photos', () => {
+		const {database, statements} = fakeDatabase([], {hasTable: false})
+		expect(rewritePhotosScopePaths(database, ownerRenames)).toBe(0)
+		expect(statements).toStrictEqual([])
+	})
+})
+
+describe('hasTrashClaims()', () => {
+	test('finds claims inside the folder and on the folder itself', async () => {
+		const documents = nodePath.join(directory, 'home/Documents')
+		await fse.ensureDir(nodePath.join(documents, 'Taxes'))
+		expect(await hasTrashClaims(documents)).toBe(false)
+
+		await fse.outputFile(nodePath.join(documents, 'Taxes/.0123.json.umbrel-trash'), '{}')
+		expect(await hasTrashClaims(documents)).toBe(true)
+		await fse.remove(nodePath.join(documents, 'Taxes/.0123.json.umbrel-trash'))
+
+		const claimId = createHash('sha256').update(documents).digest('hex').slice(0, 32)
+		await fse.outputFile(nodePath.join(directory, `home/.${claimId}.umbrel-trash`), '')
+		expect(await hasTrashClaims(documents)).toBe(true)
+	})
+})
+
+describe('migrateHomeFolders()', () => {
+	type Member = {id: string; name: string; language: string; homeFolders?: unknown; favorites?: string[]}
+
+	async function createUmbreld({
+		ownerLanguage = 'de',
+		registered = true,
+		members = [] as Member[],
+		store: initialStore = {} as Record<string, unknown>,
+	} = {}) {
+		const store = new FileStore<any>({filePath: nodePath.join(directory, 'umbrel.yaml')})
+		await store.overwrite({
+			...(registered ? {user: {name: 'Titan', hashedPassword: 'x', language: ownerLanguage}} : {}),
+			members,
+			...initialStore,
+		})
+		const logs: string[] = []
+		const homeOf = (userId: string) =>
+			userId === '0' ? nodePath.join(directory, 'home') : nodePath.join(directory, 'members', userId, 'home')
+		const umbreld = {
+			dataDirectory: directory,
+			store,
+			logger: {
+				createChildLogger: () => ({
+					log: (message: string) => logs.push(message),
+					error: (message: string, error: unknown) => logs.push(`${message}: ${error}`),
+				}),
+			},
+			user: {
+				exists: async () => (await store.get('user')) !== undefined,
+				getAccountLanguage: async () => (await store.get('user.language')) ?? 'en',
+				getAccountHomeFolders: async () => store.get('homeFolders'),
+				listMembers: async () =>
+					((await store.get('members')) ?? []).filter((member: object) => !('deleted' in member)),
+			},
+			files: {homeSystemDirectory: homeOf, chownSystemPath: vi.fn(async () => {})},
+		}
+		return {umbreld: umbreld as unknown as Umbreld, store, logs, homeOf}
+	}
+
+	async function folders(path: string) {
+		return (await fse.readdir(path)).sort()
+	}
+
+	test('renames a German owner’s folders and moves every reference along', async () => {
+		const {umbreld, store, homeOf} = await createUmbreld({
+			store: {
+				files: {favorites: ['/Home/Downloads', '/Home/Documents', '/Home/Photos', '/Home/Videos']},
+				backups: {repositories: [], ignore: ['/Home/Photos/Cache']},
+			},
+		})
+		for (const name of ['Documents', 'Photos', 'Videos', 'Downloads'])
+			await fse.ensureDir(nodePath.join(homeOf('0'), name))
+		await fse.outputFile(nodePath.join(homeOf('0'), 'Photos/beach.jpg'), 'jpeg')
+		await fse.outputJson(nodePath.join(directory, 'trash-meta/a.json'), {path: '/Home/Documents/a'})
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await folders(homeOf('0'))).toStrictEqual(['Dokumente', 'Downloads', 'Fotos', 'Videos'])
+		expect(await fse.readFile(nodePath.join(homeOf('0'), 'Fotos/beach.jpg'), 'utf8')).toBe('jpeg')
+		expect(await store.get('homeFolders')).toStrictEqual(german)
+		expect(await store.get('files.favorites')).toStrictEqual([
+			'/Home/Downloads',
+			'/Home/Dokumente',
+			'/Home/Fotos',
+			'/Home/Videos',
+		])
+		expect(await store.get('backups.ignore')).toStrictEqual(['/Home/Fotos/Cache'])
+		expect(await fse.readJson(nodePath.join(directory, 'trash-meta/a.json'))).toStrictEqual({
+			path: '/Home/Dokumente/a',
+		})
+
+		// Moved over: a second start changes nothing, even if the user makes a Documents folder
+		await fse.ensureDir(nodePath.join(homeOf('0'), 'Documents'))
+		await migrateHomeFolders(umbreld)
+		expect(await folders(homeOf('0'))).toStrictEqual(['Documents', 'Dokumente', 'Downloads', 'Fotos', 'Videos'])
+	})
+
+	test("keeps an English folder whose German name is the user's own", async () => {
+		const {umbreld, store, homeOf, logs} = await createUmbreld({
+			store: {files: {favorites: ['/Home/Documents', '/Home/Photos']}},
+		})
+		for (const name of ['Documents', 'Dokumente', 'Photos']) await fse.ensureDir(nodePath.join(homeOf('0'), name))
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await folders(homeOf('0'))).toStrictEqual(['Documents', 'Dokumente', 'Fotos'])
+		expect(await store.get('homeFolders')).toStrictEqual({...german, documents: 'Documents'})
+		expect(await store.get('files.favorites')).toStrictEqual(['/Home/Documents', '/Home/Fotos'])
+		expect(logs.some((message) => message.includes('Keeping') && message.includes('Documents'))).toBe(true)
+	})
+
+	test('finishes what a start stopped after renaming left undone', async () => {
+		const {umbreld, store, homeOf} = await createUmbreld({store: {files: {favorites: ['/Home/Photos/Holiday']}}})
+		for (const name of ['Dokumente', 'Fotos']) await fse.ensureDir(nodePath.join(homeOf('0'), name))
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await folders(homeOf('0'))).toStrictEqual(['Dokumente', 'Fotos'])
+		expect(await store.get('files.favorites')).toStrictEqual(['/Home/Fotos/Holiday'])
+		expect(await store.get('homeFolders')).toStrictEqual(german)
+	})
+
+	test('records the English names for an English owner and renames nothing', async () => {
+		const {umbreld, store, homeOf} = await createUmbreld({ownerLanguage: 'en'})
+		for (const name of ['Documents', 'Photos']) await fse.ensureDir(nodePath.join(homeOf('0'), name))
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await folders(homeOf('0'))).toStrictEqual(['Documents', 'Photos'])
+		expect(await store.get('homeFolders')).toStrictEqual(legacyHomeFolderNames)
+	})
+
+	test('waits for registration to name an owner’s folders', async () => {
+		const {umbreld, store, homeOf} = await createUmbreld({registered: false})
+		await fse.ensureDir(nodePath.join(homeOf('0'), 'Documents'))
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await folders(homeOf('0'))).toStrictEqual(['Documents'])
+		expect(await store.get('homeFolders')).toBeUndefined()
+	})
+
+	test('moves German members over by their own language and leaves deleted ones alone', async () => {
+		const {umbreld, store, homeOf} = await createUmbreld({
+			ownerLanguage: 'en',
+			members: [
+				{id: 'Anna', name: 'Anna', language: 'de', favorites: ['/Users/Anna/Photos']},
+				{id: 'Bob', name: 'Bob', language: 'en'},
+				{id: 'Carl', name: 'Carl', language: 'de', homeFolders: german},
+				{id: 'Dora', deleted: true} as unknown as Member,
+			],
+			store: {files: {memberShares: [{path: '/Home/Photos', sharedWith: 'all'}]}},
+		})
+		for (const id of ['Anna', 'Bob']) {
+			for (const name of ['Documents', 'Photos']) await fse.ensureDir(nodePath.join(homeOf(id), name))
+		}
+		await fse.ensureDir(nodePath.join(homeOf('Carl'), 'Photos'))
+		await fse.ensureDir(nodePath.join(homeOf('Dora'), 'Photos'))
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await folders(homeOf('Anna'))).toStrictEqual(['Dokumente', 'Fotos'])
+		expect(await folders(homeOf('Bob'))).toStrictEqual(['Documents', 'Photos'])
+		// Already moved over
+		expect(await folders(homeOf('Carl'))).toStrictEqual(['Photos'])
+		expect(await folders(homeOf('Dora'))).toStrictEqual(['Photos'])
+		const members = await store.get('members')
+		expect(members[0]).toMatchObject({favorites: ['/Users/Anna/Fotos'], homeFolders: german})
+		expect(members[1].homeFolders).toStrictEqual(legacyHomeFolderNames)
+		expect(members[3]).toStrictEqual({id: 'Dora', deleted: true})
+		// The owner is English: the owner's share stays
+		expect(await store.get('files.memberShares')).toStrictEqual([{path: '/Home/Photos', sharedWith: 'all'}])
+		expect(await store.get('homeFolders')).toStrictEqual(legacyHomeFolderNames)
+	})
+
+	test('leaves an account with a trash move in progress for the next start', async () => {
+		const {umbreld, store, homeOf} = await createUmbreld()
+		await fse.outputFile(nodePath.join(homeOf('0'), 'Photos/.abc.umbrel-trash'), 'photo')
+		await fse.ensureDir(nodePath.join(homeOf('0'), 'Documents'))
+
+		await migrateHomeFolders(umbreld)
+
+		expect(await folders(homeOf('0'))).toStrictEqual(['Documents', 'Photos'])
+		expect(await store.get('homeFolders')).toBeUndefined()
+	})
+})

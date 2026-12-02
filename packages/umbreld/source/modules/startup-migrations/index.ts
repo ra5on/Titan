@@ -8,6 +8,7 @@ import type Umbreld from '../../index.ts'
 
 import {detectDevice, commitOsPartition} from '../system/system.ts'
 import {findExternalUmbrelInstall, runPreMigrationChecks, migrateData} from '../migration/migration.ts'
+import {migrateHomeFolders} from '../files/home-folder-migration.ts'
 
 async function readYaml(path: string) {
 	return yaml.load(await fse.readFile(path, 'utf8'))
@@ -256,6 +257,17 @@ class Migration {
 			await this.removeAppFolderMemberShares()
 		} catch (error) {
 			this.logger.error(`Failed to stop sharing app folders with members`, error)
+		}
+
+		// Name the home folders on disk in each account's language (Documents →
+		// Dokumente) and move every stored path into them along. Files' watchers
+		// and startup sweeps would take the renamed folders for deleted ones, so
+		// this runs before Files starts. An account it can't finish yet is retried
+		// on the next start.
+		try {
+			await migrateHomeFolders(this.umbreld)
+		} catch (error) {
+			this.logger.error(`Failed to name the home folders in each account's language`, error)
 		}
 
 		// Write the current version to signal what version we've migrated up to.
