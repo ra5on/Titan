@@ -235,6 +235,9 @@ async function inspectDisk(
 		...(children?.length && {children: await Promise.all(children.map(probe))}),
 	})
 	const disk = blockdevices.length === 1 ? await probe(blockdevices[0]) : undefined
+	const byUdev = classifyDisk({disk, device: device.device, signatures: [], ...pools})
+	// wipefs reads the disk and wakes a sleeping HDD, so it only looks for what udev may have missed
+	if (byUdev.status !== 'free') return byUdev
 	const {stdout: signatures} = await $`wipefs --no-act --noheadings --output TYPE ${diskPath}`
 	return classifyDisk({
 		disk,
