@@ -381,6 +381,7 @@ function PoolCard({pool}: {pool: Pool}) {
 				>
 					{id}
 					{pool.failedDevices.includes(id) && pool.mounted ? ` · ${t('titan-storage.drive-failed')}` : ''}
+					{pool.addingDevice === id ? ` · ${t('titan-storage.drive-adding')}` : ''}
 				</span>
 			))}
 			{pool.rebuilding && (

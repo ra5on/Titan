@@ -1,4 +1,6 @@
-import {describe, expect, test} from 'vitest'
+import {describe, expect, test, vi} from 'vitest'
+
+import type {StorageDevice} from './internal-storage.ts'
 
 import {
 	assertPoolLayout,
@@ -8,10 +10,15 @@ import {
 	isScrubDue,
 	normalizeStoredPools,
 	prepareDiskRefusal,
+	addingDevice,
+	listDisks,
+	mainRaidDiskIds,
 	reconcileMirrorAddition,
 	scrubInterval,
+	settleFailedMirrorAddition,
 	type DiskEntry,
 	type DiskProbe,
+	type DiskInspection,
 	type ZpoolPoolStatus,
 } from './data-pools.ts'
 
@@ -203,14 +210,36 @@ describe('classifyDisk()', () => {
 		holders: [],
 		...extra,
 	})
-	const classify = (probe: DiskProbe | undefined, {signatures = [] as string[], imported = [] as string[]} = {}) =>
+	const classify = (
+		probe: DiskProbe | undefined,
+		{signatures = [] as string[], imported = [] as string[] | null} = {},
+	) =>
 		classifyDisk({
 			disk: probe,
 			device: 'sdb',
 			signatures,
-			importedPools: new Set(imported),
+			// null: the imported pools couldn't be read
+			importedPools: imported === null ? undefined : new Set(imported),
 			knownPools: new Set(['titan-data-known']),
+			mainPools: new Set(['umbrelos-1a2b3c4d']),
 		})
+
+	test("the main storage's disks are in use even while its pool isn't imported", () => {
+		for (const label of ['umbrelos-1a2b3c4d', 'umbrelos-other']) {
+			const member = disk({children: [partition({kname: 'sdb2', fstype: 'zfs_member', label})]})
+			expect(classify(member)).toMatchObject({status: 'in-use', reason: 'main-raid'})
+			expect(classify(member, {imported: null})).toMatchObject({status: 'in-use', reason: 'main-raid'})
+		}
+	})
+
+	test('no ZFS disk is offered for clearing while the imported pools are unknown', () => {
+		for (const label of ['tank', 'titan-data-gone', null]) {
+			const zfs = disk({children: [partition({fstype: 'zfs_member', label})]})
+			expect(classify(zfs, {imported: null})).toMatchObject({status: 'in-use', reason: 'unreadable'})
+		}
+		// Other disks are unaffected
+		expect(classify(disk({children: [partition()]}), {imported: null})).toMatchObject({status: 'has-data'})
+	})
 
 	test('a blank disk is free', () => {
 		expect(classify(disk())).toEqual({status: 'free', contents: []})
@@ -279,6 +308,10 @@ describe('prepareDiskRefusal()', () => {
 		expect(prepareDiskRefusal(withData, 'WD-12')).toBe('[data-pool-serial-mismatch]')
 		expect(prepareDiskRefusal(withData, '')).toBe('[data-pool-serial-mismatch]')
 		expect(prepareDiskRefusal({...withData, serial: ''}, '')).toBe('[data-pool-serial-mismatch]')
+		// A disk without a real serial can't be confirmed
+		for (const serial of ['Unknown', 'unknown', ' ']) {
+			expect(prepareDiskRefusal({...withData, serial}, serial)).toBe('[data-pool-serial-mismatch]')
+		}
 	})
 
 	test('never clears system drives, RAID members or disks in use', () => {
@@ -293,3 +326,102 @@ describe('prepareDiskRefusal()', () => {
 		expect(prepareDiskRefusal(undefined, 'WD-123')).toBe('[data-pool-disks-unavailable]')
 	})
 })
+
+test('a failed attach only releases the new disk when the pool shows it missing', () => {
+	const reserved = {id: 'p', name: 'Pool', layout: 'single' as const, devices: ['sata-a', 'sata-b']}
+	// The status couldn't be read: the reservation stays for the next start to settle
+	expect(settleFailedMirrorAddition(reserved, undefined)).toBeUndefined()
+	expect(settleFailedMirrorAddition(reserved, {state: 'ONLINE', vdevs: {root, a: leaf('sata-a', 3)}})).toEqual({
+		...reserved,
+		devices: ['sata-a'],
+	})
+	const attached = {state: 'ONLINE', vdevs: {root, 'mirror-0': mirror, a: leaf('sata-a', 3), b: leaf('sata-b', 4)}}
+	expect(settleFailedMirrorAddition(reserved, attached)).toEqual({...reserved, layout: 'mirror'})
+	// While it is added, the new disk isn't shown as a failed member
+	expect(addingDevice(reserved)).toBe('sata-b')
+	expect(addingDevice({...reserved, layout: 'mirror'})).toBeUndefined()
+	expect(addingDevice({...reserved, devices: ['sata-a']})).toBeUndefined()
+})
+
+describe('listDisks()', () => {
+	const device = (id: string, extra: Partial<StorageDevice> = {}) =>
+		({
+			type: 'ssd',
+			transport: 'sata',
+			device: id.replace('sata-', 'sd'),
+			id,
+			name: id,
+			model: 'Model',
+			serial: `SERIAL-${id}`,
+			size: 2_000_000_000_000,
+			roundedSize: 2_000_000_000_000,
+			smartStatus: 'healthy',
+			isSystemDrive: false,
+			...extra,
+		}) as StorageDevice
+
+	test("never inspects or offers the disks of a FailSafe main storage, stored as the RAID's device paths", async () => {
+		// raid.devices and raid.accelerator.devices are stored as full paths, the live status as IDs
+		const mainRaidDisks = mainRaidDiskIds(
+			['/dev/disk/by-umbrel-id/sata-ssd1', '/dev/disk/by-umbrel-id/sata-ssd2'],
+			['/dev/disk/by-umbrel-id/nvme-accel'],
+			undefined,
+			undefined,
+		)
+		expect(mainRaidDiskIds(undefined, undefined, ['sata-ssd1'], ['nvme-accel-part2'])).toEqual(
+			new Set(['sata-ssd1', 'nvme-accel']),
+		)
+		// Inspecting a member would find a ZFS partition of a pool that may not be imported
+		const inspect = vi.fn(
+			async (): Promise<DiskInspection> => ({
+				status: 'has-data',
+				contents: [{name: 'sdx2', fstype: 'zfs_member', label: 'tank', size: 1}],
+			}),
+		)
+		const entries = await listDisks({
+			devices: [
+				device('sata-boot', {isSystemDrive: true}),
+				device('sata-ssd1'),
+				device('sata-ssd2'),
+				device('nvme-accel'),
+				device('sata-pool'),
+				device('sata-hdd'),
+			],
+			mainRaidDisks,
+			poolDisks: new Set(['sata-pool']),
+			inspect,
+		})
+		expect(
+			entries.map(({id, status}) => [
+				id,
+				status,
+				'reason' in entry(entries, id) ? entry(entries, id).reason : undefined,
+			]),
+		).toEqual([
+			['sata-boot', 'excluded', 'system'],
+			['sata-ssd1', 'excluded', 'main-raid'],
+			['sata-ssd2', 'excluded', 'main-raid'],
+			['nvme-accel', 'excluded', 'main-raid'],
+			['sata-pool', 'excluded', 'data-pool'],
+			['sata-hdd', 'has-data', undefined],
+		])
+		expect(inspect).toHaveBeenCalledOnce()
+		expect(prepareDiskRefusal(entry(entries, 'sata-ssd1'), 'SERIAL-sata-ssd1')).toBe('[data-pool-disk-protected]')
+	})
+
+	test('a disk that fails to be inspected is in use', async () => {
+		const [failed] = await listDisks({
+			devices: [device('sata-hdd')],
+			mainRaidDisks: new Set(),
+			poolDisks: new Set(),
+			inspect: async () => {
+				throw new Error('EIO reading holders')
+			},
+		})
+		expect(failed).toMatchObject({status: 'in-use', reason: 'unreadable'})
+	})
+})
+
+function entry(entries: DiskEntry[], id: string) {
+	return entries.find((candidate) => candidate.id === id) as DiskEntry & {reason?: string}
+}

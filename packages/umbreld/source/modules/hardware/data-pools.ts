@@ -103,6 +103,18 @@ export function reconcileMirrorAddition(pool: DataPool, status: ZpoolPoolStatus)
 	return {...pool, devices: [first]}
 }
 
+// After zpool attach failed or timed out. Only a status that shows the new disk missing releases it, and one
+// that shows it attached makes the pool a mirror. Without a status the reservation stays, and the next start
+// settles it. Returns the pool to store, or undefined to keep the reservation.
+export function settleFailedMirrorAddition(reserved: DataPool, status: ZpoolPoolStatus | undefined) {
+	return status ? reconcileMirrorAddition(reserved, status) : undefined
+}
+
+// The disk being added as a mirror, while the addition hasn't finished
+export function addingDevice(pool: DataPool) {
+	return pool.layout === 'single' && pool.devices.length === 2 ? pool.devices[1] : undefined
+}
+
 // What lsblk and sysfs show of a disk and its partitions
 export type DiskProbe = {
 	kname: string
@@ -116,7 +128,7 @@ export type DiskProbe = {
 	children?: DiskProbe[]
 }
 export type DiskContent = {name: string; fstype: string | null; label: string | null; size: number}
-export type DiskInUseReason = 'unreadable' | 'mounted' | 'holders' | 'imported-pool'
+export type DiskInUseReason = 'unreadable' | 'mounted' | 'holders' | 'imported-pool' | 'main-raid'
 export type DiskInspection =
 	| {status: 'free'; contents: DiskContent[]}
 	| {status: 'has-data'; contents: DiskContent[]; leftoverPool?: string}
@@ -130,14 +142,18 @@ export function classifyDisk({
 	signatures,
 	importedPools,
 	knownPools,
+	mainPools,
 }: {
 	disk: DiskProbe | undefined
 	// The kernel name the disk's stable ID resolves to
 	device: string
 	// What wipefs finds on the whole disk
 	signatures: readonly string[]
-	importedPools: ReadonlySet<string>
+	// The pools ZFS has imported, or undefined if that couldn't be read
+	importedPools: ReadonlySet<string> | undefined
 	knownPools: ReadonlySet<string>
+	// The names of the main storage pool
+	mainPools: ReadonlySet<string>
 }): DiskInspection {
 	if (!disk || disk.kname !== device || disk.type !== 'disk' || disk.ro) {
 		return {status: 'in-use', reason: 'unreadable', contents: []}
@@ -153,7 +169,13 @@ export function classifyDisk({
 	if (all.some(({holders}) => holders.length > 0)) return {status: 'in-use', reason: 'holders', contents}
 	let leftoverPool: string | undefined
 	for (const {fstype, label} of all) {
-		if (fstype !== 'zfs_member' || !label) continue
+		if (fstype !== 'zfs_member') continue
+		// The main storage keeps the system's data, imported or not, such as while a drive is out of its array
+		if (label && (mainPools.has(label) || label.startsWith('umbrelos'))) {
+			return {status: 'in-use', reason: 'main-raid', contents}
+		}
+		// Without knowing what ZFS uses, no ZFS disk is safe to clear
+		if (!importedPools || !label) return {status: 'in-use', reason: 'unreadable', contents}
 		// What is left of a Titan pool that Titan no longer knows may be cleared even when ZFS imported it
 		if (label.startsWith('titan-data-') && !knownPools.has(label)) leftoverPool = label
 		else if (importedPools.has(label)) return {status: 'in-use', reason: 'imported-pool', contents}
@@ -173,12 +195,22 @@ export type DiskEntry = {
 	type: StorageDevice['type']
 } & ({status: 'excluded'; reason: 'system' | 'main-raid' | 'data-pool'} | DiskInspection)
 
+export const hasRealSerial = (serial: string) => !!serial.trim() && serial.trim().toLowerCase() !== 'unknown'
+
+// The disk IDs of the main storage, from its stored device paths (/dev/disk/by-umbrel-id/<id>, or a partition
+// of one) and from its live status
+export function mainRaidDiskIds(...lists: ReadonlyArray<readonly string[] | undefined>) {
+	const toDiskId = (path: string) => path.replace(/^\/dev\/disk\/by-umbrel-id\//, '').replace(/-part\d+$/, '')
+	return new Set(lists.flatMap((list) => list ?? []).map(toDiskId))
+}
+
 // Why a disk can't be prepared for pools, or undefined if it can. The owner confirms by typing its serial.
 export function prepareDiskRefusal(entry: DiskEntry | undefined, serial: string) {
 	if (!entry) return '[data-pool-disks-unavailable]'
 	if (entry.status === 'excluded') return '[data-pool-disk-protected]'
 	if (entry.status === 'in-use') return '[data-pool-disk-in-use]'
-	if (!entry.serial.trim() || serial.trim() !== entry.serial.trim()) return '[data-pool-serial-mismatch]'
+	// A disk without a real serial can't be told apart by the owner, so it is never cleared
+	if (!hasRealSerial(entry.serial) || serial.trim() !== entry.serial.trim()) return '[data-pool-serial-mismatch]'
 	return undefined
 }
 
@@ -208,20 +240,31 @@ async function readZfsMounts() {
 
 type LsblkDevice = Omit<DiskProbe, 'holders' | 'children' | 'size'> & {size: number | string; children?: LsblkDevice[]}
 
+// A disk another device is built on, such as an md array or device mapper, is in use. Only a missing holders
+// directory means there are none; anything else leaves the disk unreadable rather than free.
 async function readHolders(kname: string) {
-	return fse.readdir(`/sys/class/block/${kname}/holders`).catch(() => [])
+	try {
+		return await fse.readdir(`/sys/class/block/${kname}/holders`)
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+		throw error
+	}
 }
 
+// The pools ZFS has imported. Throws if ZFS can't say, so no ZFS disk is taken for unused.
 async function readImportedPools() {
-	const result = await $({reject: false, timeout: 15_000})`zpool list -H -o name`
-	return new Set(result.exitCode === 0 ? result.stdout.split('\n').filter(Boolean) : [])
+	const {stdout} = await $({timeout: 15_000})`zpool list -H -o name`
+	return new Set(stdout.split('\n').filter(Boolean))
+}
+
+type KnownPools = {
+	importedPools: ReadonlySet<string> | undefined
+	knownPools: ReadonlySet<string>
+	mainPools: ReadonlySet<string>
 }
 
 // Look at a disk without writing to it. lsblk answers from the udev database, and wipefs only reads.
-async function inspectDisk(
-	device: StorageDevice & {id: string},
-	pools: {importedPools: ReadonlySet<string>; knownPools: ReadonlySet<string>},
-): Promise<DiskInspection> {
+async function inspectDisk(device: StorageDevice & {id: string}, pools: KnownPools): Promise<DiskInspection> {
 	const diskPath = join(diskDirectory, device.id)
 	if ((await fse.realpath(diskPath)) !== `/dev/${device.device}`) {
 		return {status: 'in-use', reason: 'unreadable', contents: []}
@@ -248,6 +291,36 @@ async function inspectDisk(
 			.filter(Boolean),
 		...pools,
 	})
+}
+
+// Sorts the internal disks for the pools. System drives and the disks of the main storage and of the data
+// pools are never inspected or offered. A disk that can't be inspected is in use.
+export async function listDisks({
+	devices,
+	mainRaidDisks,
+	poolDisks,
+	inspect,
+}: {
+	devices: readonly StorageDevice[]
+	mainRaidDisks: ReadonlySet<string>
+	poolDisks: ReadonlySet<string>
+	inspect: (device: StorageDevice & {id: string}) => Promise<DiskInspection>
+}) {
+	const entries = await Promise.all(
+		devices.map(async (device): Promise<DiskEntry | undefined> => {
+			if (!device.id || device.size < 1024 ** 3) return undefined
+			const {id, name, model, serial, size, type} = device
+			const base = {id, device: device.device, name, model, serial, size, type}
+			if (device.isSystemDrive !== false) return {...base, status: 'excluded', reason: 'system'}
+			if (mainRaidDisks.has(id)) return {...base, status: 'excluded', reason: 'main-raid'}
+			if (poolDisks.has(id)) return {...base, status: 'excluded', reason: 'data-pool'}
+			const inspection = await inspect({...device, id}).catch(
+				(): DiskInspection => ({status: 'in-use', reason: 'unreadable', contents: []}),
+			)
+			return {...base, ...inspection}
+		}),
+	)
+	return entries.filter((entry) => entry !== undefined)
 }
 
 export default class DataPools {
@@ -278,38 +351,47 @@ export default class DataPools {
 		return new Set((await this.#pools()).flatMap(({devices}) => devices))
 	}
 
+	// What the disk inspection needs to know about pools
+	async #knownPools(): Promise<KnownPools> {
+		const raid = this.#umbreld.hardware.raid
+		const mainPool = await raid.configStore.get('raid.poolName').catch(() => undefined)
+		return {
+			importedPools: await readImportedPools().catch((error) => {
+				this.#logger.error('Could not list the imported ZFS pools', error)
+				return undefined
+			}),
+			knownPools: new Set((await this.#pools()).map(poolName)),
+			mainPools: new Set(mainPool ? [mainPool] : []),
+		}
+	}
+
+	// The disks of the main storage, from its configuration and, while it runs, its status
+	async #mainRaidDiskIds() {
+		const raid = this.#umbreld.hardware.raid
+		const status = await raid.getStatus().catch(() => undefined)
+		return mainRaidDiskIds(
+			(await raid.configStore.get('raid.devices')) as string[] | undefined,
+			(await raid.configStore.get('raid.accelerator.devices')) as string[] | undefined,
+			status?.devices?.map(({id}) => id),
+			status?.accelerator?.devices?.map(({id}) => id),
+		)
+	}
+
 	// Every internal disk with what the pools may do with it
 	async #disks(): Promise<DiskEntry[]> {
 		const pools = await this.#pools()
-		const poolMembers = new Set(pools.flatMap(({devices}) => devices))
-		const raid = this.#umbreld.hardware.raid.configStore
-		const raidMembers = new Set<string>([
-			...(((await raid.get('raid.devices')) ?? []) as string[]),
-			...(((await raid.get('raid.accelerator.devices')) ?? []) as string[]),
-		])
-		const known = {importedPools: await readImportedPools(), knownPools: new Set(pools.map(poolName))}
-		const devices = await this.#umbreld.hardware.internalStorage.getDevices({readSmart: false})
-		const entries = await Promise.all(
-			devices.map(async (device): Promise<DiskEntry | undefined> => {
-				if (!device.id || device.size < 1024 ** 3) return undefined
-				const {id, name, model, serial, size, type} = device
-				const base = {id, device: device.device, name, model, serial, size, type}
-				if (device.isSystemDrive !== false) return {...base, status: 'excluded', reason: 'system'}
-				if (raidMembers.has(id)) return {...base, status: 'excluded', reason: 'main-raid'}
-				if (poolMembers.has(id)) return {...base, status: 'excluded', reason: 'data-pool'}
-				const inspection = await inspectDisk({...device, id}, known).catch(
-					(): DiskInspection => ({status: 'in-use', reason: 'unreadable', contents: []}),
-				)
-				return {...base, ...inspection}
-			}),
-		)
-		return entries.filter((entry) => entry !== undefined)
+		const known = await this.#knownPools()
+		return listDisks({
+			devices: await this.#umbreld.hardware.internalStorage.getDevices({readSmart: false}),
+			mainRaidDisks: await this.#mainRaidDiskIds(),
+			poolDisks: new Set(pools.flatMap(({devices}) => devices)),
+			inspect: (device) => inspectDisk(device, known),
+		})
 	}
 
 	async #isFree(device: StorageDevice & {id: string}) {
-		const pools = await this.#pools()
-		const known = {importedPools: await readImportedPools(), knownPools: new Set(pools.map(poolName))}
-		return (await inspectDisk(device, known).catch(() => undefined))?.status === 'free'
+		if ((await this.#mainRaidDiskIds()).has(device.id)) return false
+		return (await inspectDisk(device, await this.#knownPools()).catch(() => undefined))?.status === 'free'
 	}
 
 	// Internal disks that aren't system drives or RAID members: free ones, ones with data that can be
@@ -337,6 +419,14 @@ export default class DataPools {
 				const pool = entry.leftoverPool
 				if (pool && (await $({reject: false, timeout: 15_000})`zpool list -H -o name ${pool}`).exitCode === 0) {
 					await $({timeout: 60_000})`zpool export -f ${pool}`
+				}
+				// The disk's stable ID still has to name the disk that was inspected, and each partition has to be
+				// one of its own, so a disk swapped in the meantime is never cleared by mistake
+				if ((await fse.realpath(disk)) !== `/dev/${entry.device}`) throw new Error('[data-pool-disks-unavailable]')
+				for (const {name} of entry.contents) {
+					if (name !== entry.device && !(await fse.pathExists(`/sys/class/block/${entry.device}/${name}`))) {
+						throw new Error('[data-pool-disks-unavailable]')
+					}
 				}
 				for (const {name, fstype} of entry.contents) {
 					const path = name === entry.device ? disk : `/dev/${name}`
@@ -599,6 +689,7 @@ export default class DataPools {
 				const [health, size, used] = status.get(poolName(pool)) ?? []
 				const mirror = health ? await this.#status(pool).catch(() => undefined) : undefined
 				const details = mirror ? describeMirror(mirror, pool.devices) : undefined
+				const adding = addingDevice(pool)
 				return {
 					...pool,
 					path: virtualPath(pool),
@@ -606,7 +697,9 @@ export default class DataPools {
 					health: health ?? 'UNAVAILABLE',
 					size: Number(size) || 0,
 					used: Number(used) || 0,
-					failedDevices: details?.failedDevices ?? [],
+					// The disk being added isn't a failed member
+					failedDevices: (details?.failedDevices ?? []).filter((device) => device !== adding),
+					addingDevice: adding,
 					rebuilding: details?.rebuilding ?? false,
 					rebuildProgress: details?.rebuildProgress,
 				}
@@ -691,8 +784,8 @@ export default class DataPools {
 					await $({timeout: 60_000})`zpool attach ${poolName(pool)} ${leaf.path} ${join(diskDirectory, newDevice)}`
 				} catch (error) {
 					const after = await this.#status(pool).catch(() => undefined)
-					const attached = after && Object.values(after.vdevs).some(({path}) => memberOf(path, [newDevice]))
-					await reserve(attached ? [existing, newDevice] : [existing], attached ? 'mirror' : 'single')
+					const settled = settleFailedMirrorAddition({...pool, devices: [existing, newDevice]}, after)
+					if (settled) await reserve(settled.devices, settled.layout)
 					throw error
 				}
 				await reserve([existing, newDevice], 'mirror')
