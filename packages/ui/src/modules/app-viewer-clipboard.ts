@@ -39,7 +39,8 @@ export function listenForViewerClipboard({
 	mac: boolean
 	onCopy: (result: CopyResult) => void
 }) {
-	let lastInputAt = -Infinity
+	// When the user last pressed a copy or cut shortcut, which the app's copy has to follow
+	let lastCopyAt = -Infinity
 	let pastedText: string | undefined
 	let pending: {event: KeyboardEvent; shortcut: ViewerShortcut} | undefined
 	let fallback: ReturnType<typeof setTimeout> | undefined
@@ -56,7 +57,9 @@ export function listenForViewerClipboard({
 		sendClipboardShortcut(rfb as RFB, paste.event, {action: 'paste', fromCommand: paste.shortcut.fromCommand})
 	}
 	const onKeyDown = (event: KeyboardEvent) => {
-		lastInputAt = performance.now()
+		if ((event.ctrlKey || event.metaKey) && !event.altKey && ['c', 'x'].includes(event.key.toLowerCase())) {
+			lastCopyAt = performance.now()
+		}
 		const shortcut = viewerShortcut(event, {mac})
 		if (!shortcut) return
 		// Keep noVNC from forwarding the key; it's replayed below
@@ -68,11 +71,10 @@ export function listenForViewerClipboard({
 		}
 		// Without a preventDefault the browser fires `paste` with the local clipboard, even over plain HTTP.
 		// The app gets the shortcut once its clipboard holds that text, or anyway if no paste comes.
+		// A paste still waiting for its text goes first, so neither is lost
+		if (pending) finishPaste()
 		pending = {event, shortcut}
 		fallback = setTimeout(() => finishPaste(), 100)
-	}
-	const onPointerDown = () => {
-		lastInputAt = performance.now()
 	}
 	const onPaste = (event: ClipboardEvent) => {
 		if (!pending) return
@@ -81,20 +83,18 @@ export function listenForViewerClipboard({
 	}
 	const onAppCopy = (event: Event) => {
 		const {text} = (event as CustomEvent<{text: string}>).detail
-		// The app's clipboard arrives as the window connects and echoes what was pasted into it. Only a copy
-		// the user just made belongs on this computer.
-		if (text === pastedText || performance.now() - lastInputAt > USER_COPY_WINDOW_MS) return
+		// The app's clipboard arrives as the window connects and echoes what was pasted into it. Only what the
+		// user just copied or cut with a shortcut belongs on this computer.
+		if (text === pastedText || performance.now() - lastCopyAt > USER_COPY_WINDOW_MS) return
 		void writeLocalClipboard(text).then((copied) => onCopy({text, copied}))
 	}
 
 	element.addEventListener('keydown', onKeyDown, true)
-	element.addEventListener('pointerdown', onPointerDown, true)
 	document.addEventListener('paste', onPaste, true)
 	rfb.addEventListener('clipboard', onAppCopy)
 	return () => {
 		clearTimeout(fallback)
 		element.removeEventListener('keydown', onKeyDown, true)
-		element.removeEventListener('pointerdown', onPointerDown, true)
 		document.removeEventListener('paste', onPaste, true)
 		rfb.removeEventListener('clipboard', onAppCopy)
 	}

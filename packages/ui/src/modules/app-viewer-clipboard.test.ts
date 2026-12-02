@@ -111,9 +111,28 @@ test("copies what the user copied in the app, but not the app's echo of a paste"
 	press({key: 'v', code: 'KeyV', ctrlKey: true})
 	paste('pasted')
 	appCopies('pasted')
+	// Other keys don't let the app's clipboard through
+	press({key: 'a', code: 'KeyA'})
+	appCopies('typed')
 	press({key: 'c', code: 'KeyC', ctrlKey: true})
 	appCopies('copied in the app')
 	await vi.waitFor(() => expect(copies).toEqual([{text: 'copied in the app', copied: true}]))
 	stop()
 	vi.unstubAllGlobals()
+})
+
+test('a second paste right after the first keeps both', () => {
+	vi.useFakeTimers()
+	const {keys, pasted, press, paste, stop} = viewer()
+	press({key: 'v', code: 'KeyV', ctrlKey: true})
+	press({key: 'v', code: 'KeyV', ctrlKey: true})
+	// The first one goes without text, the second gets the clipboard
+	expect(keys).toEqual([['v'.charCodeAt(0), 'KeyV', undefined]])
+	paste('second')
+	expect(pasted).toEqual(['second'])
+	expect(keys).toHaveLength(2)
+	// No timer is left to send a third
+	vi.advanceTimersByTime(200)
+	expect(keys).toHaveLength(2)
+	stop()
 })
