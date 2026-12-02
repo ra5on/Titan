@@ -2,7 +2,23 @@
 
 Titan ist ein nichtkommerzielles Homeserver-Betriebssystem für Intel- und AMD-Rechner. Dateien, Fotos, Docker-Apps und virtuelle Maschinen lassen sich im Browser verwalten. Die Basis für System und KI-Funktionen ist der umbrelOS-Quellstand `2.1.0-beta.2`. Das Titan-Projekt prüft spätere Änderungen von Umbrel und veröffentlicht eigene, signierte Systemupdates. [Ausgangsstand bei Umbrel](https://github.com/getumbrel/umbrel/tree/27292d7044a912a8a845917b7698ad3dfdd2676d)
 
-[Installation auf SSD oder NVMe](#installation-auf-ssd-oder-nvme) · [Systemansichten](#systemansichten)
+[Titan oder umbrelOS?](#titan-oder-umbrelos) · [Installation auf SSD oder NVMe](#installation-auf-ssd-oder-nvme) · [Systemansichten](#systemansichten)
+
+## Titan oder umbrelOS?
+
+|               | **Titan**                                                                                   | **umbrelOS**             |
+| ------------- | ------------------------------------------------------------------------------------------- | ------------------------ |
+| Basis         | umbrelOS 2.1, von Titan gepflegt                                                            | Umbrel                   |
+| Installation  | auf SSD oder NVMe eines Intel- oder AMD-Rechners                                            | Umbrel Home, PC, Raspberry Pi |
+| Apps          | Umbrel-App-Store und Titan-Katalog                                                          | Umbrel-App-Store         |
+| Zusätzlich    | mehrere RAID-1-Pools, VMs mit Hardware-Durchreichung, Festplatten-Standby, durchgehend Deutsch, Murmur auf Deutsch | –                        |
+| Updates       | signiert über ra5on/Titan                                                                   | signiert über Umbrel     |
+| Lizenz        | nichtkommerziell (PolyForm Noncommercial)                                                   | nichtkommerziell         |
+
+**Nimm Titan**, wenn du die Auswahl des Umbrel-App-Stores willst und dazu RAID-Pools, virtuelle Maschinen und eine deutsche Oberfläche brauchst. **Nimm umbrelOS**, wenn du ein Umbrel Home hast oder Updates direkt von Umbrel bekommen möchtest.
+
+Titan baut auf dem Quellstand von Umbrel auf. Sicherheitskorrekturen und Verbesserungen von Umbrel prüft das Projekt und übernimmt sie gezielt. Titan ist kein Produkt von Umbrel.
+
 
 ![Titan-Desktop nach dem ersten Login](docs/bilder/desktop.png)
 
