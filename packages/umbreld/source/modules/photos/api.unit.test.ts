@@ -64,6 +64,11 @@ describe('Photos HTTP account boundaries', () => {
 				map: {tile: mapTile},
 			},
 			files: {
+				// The account's Photos folder by role, as Files resolves it
+				homeFolderPath: async (accountId: string, role: string) => {
+					if (role !== 'photos') throw new Error(`unexpected home folder role ${role}`)
+					return accountId === 'member' ? '/Users/member/Photos' : '/Home/Photos'
+				},
 				virtualToSystemPath: async (path: string, accountId: string) => {
 					if (accountId === 'owner' && path === '/Home/owner.jpg') return nodePath.join(directory, 'owner.jpg')
 					if (accountId === 'member' && path === '/Users/member/member.jpg')
