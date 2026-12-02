@@ -444,3 +444,43 @@ describe('restored data root move journals', () => {
 		}
 	})
 })
+
+describe('opening apps in a window inside Titan', () => {
+	function withStore() {
+		const {apps, umbreld} = createApps('2.0.0')
+		const data: Record<string, unknown> = {}
+		const get = async (key: string) => data[key]
+		const set = async (key: string, value: unknown) => void (data[key] = value)
+		;(umbreld as any).store = {get, set, getWriteLock: async (job: any) => job({get, set})}
+		;(umbreld as any).mcp = {removeAppGrant: vi.fn(async () => {})}
+		const app = {
+			id: 'tailscale',
+			getDependencies: vi.fn(async () => []),
+			uninstall: vi.fn(async () => true),
+			cancelPendingProgressEvent: vi.fn(),
+		}
+		apps.instances = [app as unknown as App]
+		// No Docker here to clean up after the uninstall
+		apps.imageCleanup.enabled = false
+		return {apps, data}
+	}
+
+	test('is off for every app until the owner turns it on', async () => {
+		const {apps, data} = withStore()
+		await expect(apps.openInViewer()).resolves.toEqual([])
+		await apps.setOpenInViewer('tailscale', true)
+		await apps.setOpenInViewer('tailscale', true)
+		await expect(apps.openInViewer()).resolves.toEqual(['tailscale'])
+		await apps.setOpenInViewer('tailscale', false)
+		expect(data.appsOpenInViewer).toEqual([])
+		// Only installed apps can be turned on
+		await expect(apps.setOpenInViewer('missing', true)).rejects.toThrow('App missing not found')
+	})
+
+	test('an uninstalled app opens in a browser tab when it is installed again', async () => {
+		const {apps} = withStore()
+		await apps.setOpenInViewer('tailscale', true)
+		await expect(apps.uninstall('tailscale')).resolves.toBe(true)
+		await expect(apps.openInViewer()).resolves.toEqual([])
+	})
+})

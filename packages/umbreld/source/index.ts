@@ -119,6 +119,8 @@ type StoreSchema = {
 		}
 	}
 	recentlyOpenedApps: string[]
+	// Apps the owner opens in a window inside Titan rather than in a browser tab
+	appsOpenInViewer?: string[]
 	files: {
 		preferences: {
 			view: 'icons' | 'list'

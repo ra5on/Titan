@@ -1075,6 +1075,10 @@ export default class Apps {
 			this.#dataRootLocations.delete(appId)
 			this.#folderAccessSourcePaths.delete(appId)
 			this.#umbreld.eventBus.emit('apps:state:change', {appId, state: 'not-installed'})
+			// A reinstall opens in a browser tab again
+			await this.setOpenInViewer(appId, false).catch((error) =>
+				this.logger.error(`Failed to reset how app ${appId} opens`, error),
+			)
 
 			// Close a concurrent share added while uninstall was in progress. Once the
 			// instance is removed, addMemberShare() will reject further direct shares.
@@ -1151,6 +1155,20 @@ export default class Apps {
 
 	async recentlyOpened() {
 		return this.#umbreld.store.get('recentlyOpenedApps')
+	}
+
+	// Apps open in a browser tab unless the owner chose a window inside Titan for them
+	async openInViewer() {
+		return (await this.#umbreld.store.get('appsOpenInViewer')) ?? []
+	}
+
+	async setOpenInViewer(appId: string, enabled: boolean) {
+		if (enabled) this.getApp(appId)
+		await this.#umbreld.store.getWriteLock(async ({get, set}) => {
+			const others = ((await get('appsOpenInViewer')) ?? []).filter((id) => id !== appId)
+			await set('appsOpenInViewer', enabled ? [...others, appId] : others)
+		})
+		return true
 	}
 
 	async setTorEnabled(torEnabled: boolean) {

@@ -378,6 +378,12 @@ export const apps = router({
 
 	dependents: privateProcedure.input(z.string()).query(async ({ctx, input}) => ctx.apps.getDependents(input)),
 
+	// Owner-only: which apps open in a window inside Titan instead of a browser tab
+	openInViewer: privateProcedure.query(async ({ctx}) => ctx.apps.openInViewer()),
+	setOpenInViewer: privateProcedure
+		.input(z.object({appId: z.string(), enabled: z.boolean()}))
+		.mutation(async ({ctx, input}) => ctx.apps.setOpenInViewer(input.appId, input.enabled)),
+
 	hideCredentialsBeforeOpen: privateProcedure
 		.input(
 			z.object({
