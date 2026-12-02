@@ -211,7 +211,23 @@ if (phase === 'shutdown') {
 	assert.ok(leftovers.every(({pool}) => pool === `titan-data-${forgotten.id}`))
 	const free = new Set((await client.hardware.dataPools.availableDevices.query()).map(({id}) => id))
 	assert.ok(forgotten.devices.every((id) => !free.has(id)))
-	for (const id of forgotten.devices) await client.hardware.dataPools.wipeLeftoverDisk.mutate({id, confirmed: true})
+	// One disk through the leftover cleanup, the other through „Für Pools vorbereiten“ with its serial
+	await client.hardware.dataPools.wipeLeftoverDisk.mutate({id: forgotten.devices[0], confirmed: true})
+	const candidates = await client.hardware.dataPools.candidateDisks.query()
+	const withData = candidates.find(({id}) => id === forgotten.devices[1])
+	assert.equal(withData?.status, 'has-data', 'The disk with old pool data was not offered for preparing')
+	const boot = (await client.hardware.internalStorage.getDevices.query()).find(({isSystemDrive}) => isSystemDrive)
+	assert.ok(
+		!candidates.some(({id, status}) => id === boot?.id && status === 'has-data'),
+		'The system drive was offered',
+	)
+	await assert.rejects(
+		client.hardware.dataPools.prepareDisk.mutate({id: forgotten.devices[1], serial: 'FALSCH', confirmed: true}),
+	)
+	await assert.rejects(
+		client.hardware.dataPools.prepareDisk.mutate({id: boot.id, serial: boot.serial, confirmed: true}),
+	)
+	await client.hardware.dataPools.prepareDisk.mutate({id: withData.id, serial: withData.serial, confirmed: true})
 	await waitFor(
 		async () => {
 			const available = new Set((await client.hardware.dataPools.availableDevices.query()).map(({id}) => id))
