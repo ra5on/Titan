@@ -52,6 +52,7 @@ import {CLOUD_SELF_TILE_BRANDS, cloudAccountBrand} from '@/features/files/utils/
 import {splitFileName} from '@/features/files/utils/format-filesystem-name'
 import {isDirectoryANetworkDevice} from '@/features/files/utils/is-directory-a-network-device-or-share'
 import {isDirectoryAnExternalDrivePartition} from '@/features/files/utils/is-directory-an-external-drive-partition'
+import {homeFolderRoleByName, type HomeFolderRole} from '@/features/files/utils/localized-folder-name'
 import {OsIcon} from '@/features/machines/components/os-icon'
 import type {Machine} from '@/features/machines/types'
 import {MomentScrubber} from '@/features/search/moment-scrubber'
@@ -311,6 +312,13 @@ const FileItemIconContent = ({
 	return <DefaultThumbnail className={className} />
 }
 
+const HOME_FOLDER_ICONS = {
+	documents: DocumentsIcon,
+	downloads: DownloadsIcon,
+	photos: PhotosIcon,
+	videos: VideosIcon,
+} satisfies Record<HomeFolderRole, unknown>
+
 const FolderIcon = ({
 	className = '',
 	path,
@@ -345,32 +353,14 @@ const FolderIcon = ({
 
 	const FolderComponent = useAnimatedIcon ? AnimatedFolderIcon : SimpleFolderIcon
 
-	if (path === `${homeRoot}/Videos`) {
+	// The folders Titan makes in a home, by any name Titan gives them (Photos, Fotos)
+	const role = homeFolderRoleByName(path, homeRoot)
+	if (role) {
+		const overlayIcon = HOME_FOLDER_ICONS[role]
 		return useAnimatedIcon ? (
-			<FolderComponent className={className} overlayIcon={VideosIcon} isHovered={isHovered} />
+			<FolderComponent className={className} overlayIcon={overlayIcon} isHovered={isHovered} />
 		) : (
-			<FolderComponent className={className} overlayIcon={VideosIcon} />
-		)
-	}
-	if (path === `${homeRoot}/Downloads`) {
-		return useAnimatedIcon ? (
-			<FolderComponent className={className} overlayIcon={DownloadsIcon} isHovered={isHovered} />
-		) : (
-			<FolderComponent className={className} overlayIcon={DownloadsIcon} />
-		)
-	}
-	if (path === `${homeRoot}/Documents`) {
-		return useAnimatedIcon ? (
-			<FolderComponent className={className} overlayIcon={DocumentsIcon} isHovered={isHovered} />
-		) : (
-			<FolderComponent className={className} overlayIcon={DocumentsIcon} />
-		)
-	}
-	if (path === `${homeRoot}/Photos`) {
-		return useAnimatedIcon ? (
-			<FolderComponent className={className} overlayIcon={PhotosIcon} isHovered={isHovered} />
-		) : (
-			<FolderComponent className={className} overlayIcon={PhotosIcon} />
+			<FolderComponent className={className} overlayIcon={overlayIcon} />
 		)
 	}
 	return useAnimatedIcon ? (

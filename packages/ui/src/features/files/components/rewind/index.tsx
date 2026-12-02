@@ -27,6 +27,7 @@ import {getSnapshotDateLabel} from '@/features/files/components/rewind/snapshot-
 import {TimelineBar as TimelineBarComponent} from '@/features/files/components/rewind/timeline-bar'
 import {cloudSyncName, useCloudAccounts, useCloudActions, useCloudSyncs} from '@/features/files/hooks/use-cloud'
 import {useFilesOperations} from '@/features/files/hooks/use-files-operations'
+import {useHomeFolders} from '@/features/files/hooks/use-home-path'
 import {useRewind} from '@/features/files/hooks/use-rewind'
 import {useFilesStore} from '@/features/files/store/use-files-store'
 import {cloudAccountBrand, cloudsOverlappingPath} from '@/features/files/utils/cloud'
@@ -105,6 +106,8 @@ export function RewindOverlay() {
 	const {data: accounts} = useCloudAccounts()
 	const {restoreFiles} = useCloudActions()
 	const confirm = useConfirmation()
+	// Rewind is the owner's, so these are the owner's home folders
+	const homeFolders = useHomeFolders()
 
 	const explorerVisible = view !== 'switching-snapshot'
 	const [restoreModalOpen, setRestoreModalOpen] = useState(false)
@@ -115,7 +118,7 @@ export function RewindOverlay() {
 	const handleRecoverSelected = async () => {
 		if (!canRecover || !mountedDir) return
 		try {
-			const groups = groupRestoreByDestination(useFilesStore.getState().selectedItems, mountedDir)
+			const groups = groupRestoreByDestination(useFilesStore.getState().selectedItems, mountedDir, homeFolders)
 
 			// Complete every collision choice before changing Cloud state.
 			const workItems: {path: string; toDirectory: string; collision: 'error' | 'replace' | 'keep-both'}[] = []

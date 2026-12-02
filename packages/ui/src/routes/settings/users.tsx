@@ -37,6 +37,7 @@ import {toast} from '@/components/ui/toast'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
 import {HOME_PATH} from '@/features/files/constants'
 import {useHomeDirectoryName} from '@/features/files/hooks/use-home-directory-name'
+import {useHomeFolders} from '@/features/files/hooks/use-home-path'
 import {useMemberShares} from '@/features/files/hooks/use-member-shares'
 import {localizedFolderName} from '@/features/files/utils/localized-folder-name'
 import {useAppMemberShares} from '@/hooks/use-app-member-shares'
@@ -175,6 +176,8 @@ export default function UsersDialog() {
 	const dialogProps = useSettingsDialogProps()
 	const utils = trpcReact.useUtils()
 	const homeDirectoryName = useHomeDirectoryName()
+	// Settings are the owner's, so these are the owner's home folders
+	const homeFolders = useHomeFolders()
 	const isPhone = useIsPhone()
 	const [searchParams, setSearchParams] = useSearchParams()
 	const [localView, setLocalView] = useState<LocalView>({view: 'list'})
@@ -260,7 +263,7 @@ export default function UsersDialog() {
 
 	// Shared folders are the owner's: the folders Titan makes in /Home read in the UI's language
 	const folderDisplayName = (path: string) =>
-		path === '/Home' ? homeDirectoryName : localizedFolderName(path, {homePath: HOME_PATH, t})
+		path === '/Home' ? homeDirectoryName : localizedFolderName(path, {homePath: HOME_PATH, homeFolders, t})
 	const folderFullPath = (path: string) =>
 		path
 			.split('/')
@@ -270,6 +273,7 @@ export default function UsersDialog() {
 					? homeDirectoryName
 					: localizedFolderName(`/${segments.slice(0, index + 1).join('/')}`, {
 							homePath: HOME_PATH,
+							homeFolders,
 							t,
 							fallback: segment,
 						}),

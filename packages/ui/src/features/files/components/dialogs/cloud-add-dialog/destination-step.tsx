@@ -11,6 +11,7 @@ import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
 import {FolderPickerRow} from '@/features/files/components/shared/path-breadcrumbs'
 import {EXTERNAL_STORAGE_PATH, NETWORK_STORAGE_PATH} from '@/features/files/constants'
 import type {CloudSyncMode} from '@/features/files/hooks/use-cloud'
+import {useHomeFolders} from '@/features/files/hooks/use-home-path'
 import {formatItemName} from '@/features/files/utils/format-filesystem-name'
 import {localizedFolderName} from '@/features/files/utils/localized-folder-name'
 import {cn} from '@/lib/utils'
@@ -63,6 +64,7 @@ type Crumb = {path: string; name: string; type: 'directory' | 'external-storage'
 // name per segment with caret separators, minus the navigation
 export function DestinationBreadcrumbs({path, homePath}: {path: string; homePath: string}) {
 	const {t} = useTranslation()
+	const homeFolders = useHomeFolders()
 	const segments = path.split('/').filter(Boolean)
 
 	const crumbs: Crumb[] = []
@@ -96,7 +98,7 @@ export function DestinationBreadcrumbs({path, homePath}: {path: string; homePath
 			// The folders Titan makes in the account's home read in the UI's language
 			crumbs.push({
 				path: crumbPath,
-				name: localizedFolderName(crumbPath, {homePath, t, fallback: segment}),
+				name: localizedFolderName(crumbPath, {homePath, homeFolders, t, fallback: segment}),
 				type: 'directory',
 			})
 		})

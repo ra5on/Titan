@@ -5,9 +5,11 @@ import {take} from 'remeda'
 import {LOADING_DASH} from '@/constants'
 // Files-specific utilities
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
+import {useHomeFolders, useHomePath} from '@/features/files/hooks/use-home-path'
 import {useLocalizedFolderName} from '@/features/files/hooks/use-localized-folder-name'
 import {useNavigate} from '@/features/files/hooks/use-navigate'
 import {FileSystemItem} from '@/features/files/types'
+import {homeFolderPaths} from '@/features/files/utils/localized-folder-name'
 import {cn} from '@/lib/utils'
 import type {BaseWidget, Link, RegistryWidget} from '@/modules/widgets/shared/constants'
 import {glassCellClass, glassCellInteractiveClass} from '@/modules/widgets/shared/glass-cell'
@@ -34,6 +36,10 @@ export type FilesGridWidget = BaseWidget & {
 }
 
 export const filesWidgetTypes = ['files-list', 'files-grid'] as const
+
+// The favorites the selector shows: the account's own home folders, by their
+// names on disk (see FilesGridWidget)
+const EXAMPLE_HOME_FOLDER_PATHS: FileSystemItem['path'][] = homeFolderPaths('/Home')
 
 // Dummy files widgets for the widget selector
 const dummyFileAttributes = {
@@ -67,7 +73,7 @@ export const filesWidgets: RegistryWidget<'files-list' | 'files-grid'>[] = [
 		id: 'umbrel:files-favorites',
 		type: 'files-grid',
 		example: {
-			paths: ['/Home/Downloads', '/Home/Photos', '/Home/Videos', '/Home/Documents'],
+			paths: EXAMPLE_HOME_FOLDER_PATHS,
 			noItemsText: t('files-widgets.favorites.no-items-text'),
 		},
 	},
@@ -201,6 +207,10 @@ export function FilesGridWidget({
 	const {t} = useTranslation()
 	const {navigateToDirectory} = useNavigate()
 	const folderName = useLocalizedFolderName()
+	const homePath = useHomePath()
+	const homeFolders = useHomeFolders()
+	// The selector's example shows the account's own home folders
+	if (paths === EXAMPLE_HOME_FOLDER_PATHS) paths = homeFolderPaths(homePath, homeFolders)
 	// Convert the raw paths into lightweight FileSystemItem stubs so that we can
 	// reuse the existing <FileItemIcon> component.
 	const gridItems = paths?.slice(0, 4).map(folderItem)

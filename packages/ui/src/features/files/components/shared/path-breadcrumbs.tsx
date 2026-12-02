@@ -6,7 +6,7 @@ import {FadeScroller} from '@/components/fade-scroller'
 import {CaretRightIcon} from '@/features/files/assets/caret-right'
 import {FileItemIcon} from '@/features/files/components/shared/file-item-icon'
 import {APPS_PATH, EXTERNAL_STORAGE_PATH, NETWORK_STORAGE_PATH} from '@/features/files/constants'
-import {useHomePath} from '@/features/files/hooks/use-home-path'
+import {useHomeFolders, useHomePath} from '@/features/files/hooks/use-home-path'
 import {localizedFolderName} from '@/features/files/utils/localized-folder-name'
 import {cn} from '@/lib/utils'
 
@@ -68,10 +68,11 @@ export function getCrumbs(path: string, homePath: string, homeName: string, apps
 export function PathBreadcrumbs({path, className}: {path: string; className?: string}) {
 	const {t} = useTranslation()
 	const homePath = useHomePath()
+	const homeFolders = useHomeFolders()
 	// The folders Titan makes in the account's home read in the UI's language
 	const crumbs = getCrumbs(path, homePath, t('files-sidebar.home'), t('files-sidebar.apps')).map((crumb) => ({
 		...crumb,
-		name: localizedFolderName(crumb.path, {homePath, t, fallback: crumb.name}),
+		name: localizedFolderName(crumb.path, {homePath, homeFolders, t, fallback: crumb.name}),
 	}))
 	const scrollerRef = useRef<HTMLDivElement>(null)
 

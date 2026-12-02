@@ -1,7 +1,7 @@
 import {useCallback} from 'react'
 import {useTranslation} from 'react-i18next'
 
-import {useHomePath} from '@/features/files/hooks/use-home-path'
+import {useHomeFolders, useHomePath} from '@/features/files/hooks/use-home-path'
 import {localizedFolderName} from '@/features/files/utils/localized-folder-name'
 
 // What to call the folder at a path on screen (see localizedFolderName):
@@ -9,8 +9,9 @@ import {localizedFolderName} from '@/features/files/utils/localized-folder-name'
 export function useLocalizedFolderName() {
 	const {t} = useTranslation()
 	const homePath = useHomePath()
+	const homeFolders = useHomeFolders()
 	return useCallback(
-		(path: string, fallback?: string) => localizedFolderName(path, {homePath, t, fallback}),
-		[homePath, t],
+		(path: string, fallback?: string) => localizedFolderName(path, {homePath, homeFolders, t, fallback}),
+		[homePath, homeFolders, t],
 	)
 }

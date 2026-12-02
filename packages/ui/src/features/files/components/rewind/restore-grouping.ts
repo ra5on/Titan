@@ -1,4 +1,5 @@
 import type {FileSystemItem} from '@/features/files/types'
+import {currentHomeRelativePath, type HomeFolders} from '@/features/files/utils/localized-folder-name'
 
 /**
  * Group snapshot item paths by their present-day destination directory for restore.
@@ -21,8 +22,16 @@ import type {FileSystemItem} from '@/features/files/types'
  * - Grouped result map:
  *   - key `/Home/Documents/Notes` -> [both notes files]
  *   - key `/Apps/Memos` -> [data.db]
+ *
+ * A snapshot from before the owner's home folders were named in their language
+ * restores into the folder that plays that role now (`homeFolders`): its
+ * `Home/Documents/Notes` goes to `/Home/Dokumente/Notes` on a German owner.
  */
-export function groupRestoreByDestination(selectedItems: FileSystemItem[], mountedDir: string): Map<string, string[]> {
+export function groupRestoreByDestination(
+	selectedItems: FileSystemItem[],
+	mountedDir: string,
+	homeFolders?: HomeFolders,
+): Map<string, string[]> {
 	const baseHome = `/Backups/${mountedDir}/Home`
 	const baseApps = `/Backups/${mountedDir}/Apps`
 	const groups = new Map<string, string[]>()
@@ -40,6 +49,7 @@ export function groupRestoreByDestination(selectedItems: FileSystemItem[], mount
 			continue
 		}
 		if (relative.startsWith('/')) relative = relative.slice(1)
+		if (destRoot === '/Home') relative = currentHomeRelativePath(relative, homeFolders)
 		const parts = relative.split('/').filter(Boolean)
 		// Drop the file/folder name; we want just the parent directory.
 		parts.pop()

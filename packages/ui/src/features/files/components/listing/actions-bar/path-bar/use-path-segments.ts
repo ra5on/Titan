@@ -12,7 +12,7 @@ import {
 	SEARCH_PATH,
 } from '@/features/files/constants'
 import {cloudAccountLabel, useCloudAccounts, useCloudProviders} from '@/features/files/hooks/use-cloud'
-import {useHomePath, useIsMember, useTrashPath} from '@/features/files/hooks/use-home-path'
+import {useHomeFolders, useHomePath, useIsMember, useTrashPath} from '@/features/files/hooks/use-home-path'
 import {useMemberShares} from '@/features/files/hooks/use-member-shares'
 import {useNavigate} from '@/features/files/hooks/use-navigate'
 import {useIsFilesEmbedded} from '@/features/files/providers/files-capabilities-context'
@@ -56,6 +56,7 @@ export function usePathSegments(): PathSegment[] {
 	// member: /Users/<slug> and /Users/<slug>/Trash) so a member's breadcrumb
 	// roots at their own home rather than rendering unnavigable segments
 	const homePath = useHomePath()
+	const homeFolders = useHomeFolders()
 	const trashPath = useTrashPath()
 
 	// For members browsing the owner's files (via paths shared with them), the
@@ -142,7 +143,7 @@ export function usePathSegments(): PathSegment[] {
 
 			// The folders Titan makes in the account's home read in the UI's language
 			if (rootInfo.type === 'home' && !isOwnersUmbrel) {
-				segmentLabel = localizedFolderName(segmentUiPath, {homePath, t, fallback: segment})
+				segmentLabel = localizedFolderName(segmentUiPath, {homePath, homeFolders, t, fallback: segment})
 			}
 
 			// First level cloud segment is the account: provider logo + account label
@@ -159,6 +160,7 @@ export function usePathSegments(): PathSegment[] {
 	}, [
 		uiPath,
 		homePath,
+		homeFolders,
 		trashPath,
 		isMember,
 		isEmbedded,

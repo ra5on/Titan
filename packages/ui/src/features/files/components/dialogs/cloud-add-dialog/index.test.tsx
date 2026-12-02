@@ -100,7 +100,11 @@ vi.mock('@/features/files/hooks/use-cloud', () => ({
 		createSync: vi.fn(),
 	}),
 }))
-vi.mock('@/features/files/hooks/use-home-path', () => ({useHomePath: () => '/Home', useIsMember: () => false}))
+vi.mock('@/features/files/hooks/use-home-path', () => ({
+	useHomePath: () => '/Home',
+	useHomeFolders: () => undefined,
+	useIsMember: () => false,
+}))
 vi.mock('@/features/files/hooks/use-member-shares', () => ({useMemberShares: () => ({sharedWithMe: undefined})}))
 vi.mock('@/features/files/hooks/use-navigate', () => ({useNavigate: () => ({navigateToDirectory: vi.fn()})}))
 vi.mock('@/features/files/utils/error-messages', () => ({getFilesErrorMessage: (message: string) => message}))
