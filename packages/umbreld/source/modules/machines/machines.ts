@@ -2737,6 +2737,14 @@ export default class Machines {
 		}
 	}
 
+	// Names of the machines whose virtual disk lives at or below this Files path
+	async machinesWithDisksWithin(path: string) {
+		const roots = [nodePath.posix.normalize(path)]
+		return (await this.#store.list())
+			.filter(({diskPath}) => diskPath && this.#storagePathIsWithin(diskPath, roots))
+			.map(({name}) => name)
+	}
+
 	async moveDisk(id: string, poolPath: string | null) {
 		return this.#withMachineLock(id, async () => {
 			this.#assertBackupIdle(id)

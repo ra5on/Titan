@@ -55,6 +55,9 @@ type StoreSchema = {
 	}[]
 	appRepositories: string[]
 	dataPools?: DataPool[]
+	// The problem last reported per data pool, and when each pool's last scrub started
+	dataPoolAlerts?: Record<string, string>
+	dataPoolScrubs?: Record<string, number>
 	hddStandbyMinutes?: Record<string, number>
 	widgets: string[]
 	shortcuts: {

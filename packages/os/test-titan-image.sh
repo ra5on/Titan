@@ -57,8 +57,12 @@ if [[ ${TITAN_EXPECTED_VERSION:-} != 0.1 && ${TITAN_EXPECTED_VERSION:-} != 0.2 ]
   boot mirrors 1 2 3 4
   storage_test create
   wait_for_shutdown
-  boot degraded 1
+  qemu-img create -q -f qcow2 "$scratch/raid5.qcow2" 6G
+  boot degraded 1 5
   storage_test degraded
+  wait_for_shutdown
+  boot leftover 3 4
+  storage_test leftover
 fi
 
 # Only extracted destinations are kept. The packet captures can contain session data.

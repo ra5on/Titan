@@ -233,6 +233,10 @@ export function Notifications() {
 		raidStatusQuery.data?.scrub?.state === 'finished' ? raidStatusQuery.data.scrub.errors : 0,
 	)
 
+	// Names of the additional RAID pools a notification is about
+	const hasDataPoolNotification = notifications.some((n) => n.startsWith('titan-data-pool-issue:'))
+	const dataPoolsQuery = trpcReact.hardware.dataPools.list.useQuery(undefined, {enabled: hasDataPoolNotification})
+
 	// Query cloud accounts (only when a cloud auth notification is present)
 	const hasCloudNotification = notifications.some((n) => n.startsWith('cloud-auth:'))
 	const cloudAccountsQuery = trpcReact.files.cloud.accounts.useQuery(undefined, {
@@ -342,6 +346,43 @@ export function Notifications() {
 		}
 
 		// The models that read files for search have waited a day for memory
+		if (notification.startsWith('titan-data-pool-issue:')) {
+			const pool = dataPoolsQuery.data?.find(({id}) => id === notification.slice('titan-data-pool-issue:'.length))
+			const onGoToStorageManager = () => {
+				clearNotification(notification)
+				navigate('/settings/storage')
+			}
+			return {
+				title: pool
+					? t('notifications.data-pool.title', {name: pool.name})
+					: t('notifications.data-pool.title-unknown'),
+				icon: (
+					<div className='relative'>
+						<SettingsListIcon
+							icon={suppliedSettingsIcons.storageManager}
+							className='size-16 rounded-20 [--settings-row-tone:var(--color-brand)]'
+							iconClassName='size-9'
+						/>
+						<RiErrorWarningFill className='absolute -top-2 -right-2 size-8 text-[#FF3434] drop-shadow-[0_2px_3px_rgba(0,0,0,0.55)]' />
+					</div>
+				),
+				description:
+					pool?.health === 'DEGRADED'
+						? t('notifications.data-pool.degraded')
+						: t('notifications.data-pool.description'),
+				action: (
+					<>
+						<Button variant='default' size='dialog' onClick={() => clearNotification(notification)}>
+							{t('notifications.dismiss')}
+						</Button>
+						<AlertDialogAction variant='primary' onClick={onGoToStorageManager} autoFocus>
+							{t('notifications.raid.issue.action')}
+						</AlertDialogAction>
+					</>
+				),
+			}
+		}
+
 		if (notification === 'search-indexing-waiting-for-memory') {
 			const onOpenLiveUsage = () => {
 				clearNotification(notification)

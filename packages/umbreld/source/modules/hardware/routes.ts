@@ -21,6 +21,21 @@ const dataPools = router({
 			}),
 		)
 		.mutation(async ({ctx, input}) => ctx.umbreld.hardware.dataPools.create(input.name, input.devices)),
+	replaceDevice: privateProcedure
+		.input(z.object({id: z.string().uuid(), device: z.string().min(1), confirmed: z.literal(true)}))
+		.mutation(async ({ctx, input}) => ctx.umbreld.hardware.dataPools.replaceDevice(input.id, input.device)),
+	leftoverDisks: privateProcedure.query(async ({ctx}) => ctx.umbreld.hardware.dataPools.leftoverDisks()),
+	wipeLeftoverDisk: privateProcedure
+		.input(z.object({id: z.string().min(1), confirmed: z.literal(true)}))
+		.mutation(async ({ctx, input}) => ctx.umbreld.hardware.dataPools.wipeLeftoverDisk(input.id)),
+	remove: privateProcedure
+		.input(z.object({id: z.string().uuid(), name: z.string(), confirmed: z.literal(true)}))
+		.mutation(async ({ctx, input}) => {
+			const pool = (await ctx.umbreld.hardware.dataPools.list()).find(({id}) => id === input.id)
+			// The owner types the pool's name to delete it
+			if (!pool || pool.name !== input.name.trim()) throw new Error('[data-pool-name-mismatch]')
+			return ctx.umbreld.hardware.dataPools.remove(input.id)
+		}),
 })
 
 const hddStandby = router({

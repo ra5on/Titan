@@ -6,7 +6,20 @@ import {createTRPCProxyClient, httpBatchLink} from '@trpc/client'
 
 const [phase, passwordFile, poolsFile] = process.argv.slice(2)
 const url = 'http://127.0.0.1:18080/trpc'
-const unauthenticated = createTRPCProxyClient({links: [httpBatchLink({url})]})
+// A dashboard token only works together with the browser session cookie that login sets
+const cookies = new Map()
+const fetchWithCookies = async (input, init = {}) => {
+	const headers = new Headers(init.headers)
+	if (cookies.size) headers.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
+	const response = await fetch(input, {...init, headers})
+	for (const cookie of response.headers.getSetCookie()) {
+		const [pair] = cookie.split(';')
+		const separator = pair.indexOf('=')
+		if (separator > 0) cookies.set(pair.slice(0, separator).trim(), pair.slice(separator + 1).trim())
+	}
+	return response
+}
+const unauthenticated = createTRPCProxyClient({links: [httpBatchLink({url, fetch: fetchWithCookies})]})
 const password = await readFile(passwordFile, 'utf8')
 
 let token
@@ -18,7 +31,17 @@ for (let attempt = 0; !token && attempt < 120; attempt++) {
 		await sleep(5000)
 	}
 }
-const client = createTRPCProxyClient({links: [httpBatchLink({url, headers: {authorization: `Bearer ${token}`}})]})
+const client = createTRPCProxyClient({
+	links: [httpBatchLink({url, fetch: fetchWithCookies, headers: {authorization: `Bearer ${token}`}})],
+})
+const waitFor = async (check, message, attempts = 60) => {
+	for (let attempt = 0; attempt < attempts; attempt++) {
+		const result = await check()
+		if (result) return result
+		await sleep(2000)
+	}
+	throw new Error(message)
+}
 const paths = (listing) => listing.files.map(({path}) => path)
 
 if (phase === 'shutdown') {
@@ -77,9 +100,17 @@ if (phase === 'shutdown') {
 		await sleep(2000)
 	}
 	assert.equal(pools.length, 2)
+	const vms = pools.find(({id}) => id === degraded.id)
 	assert.deepEqual(
-		pools.find(({id}) => id === degraded.id),
-		{...degraded, health: 'DEGRADED', used: pools.find(({id}) => id === degraded.id).used},
+		{...vms, used: 0, rebuildProgress: undefined},
+		{
+			...degraded,
+			health: 'DEGRADED',
+			used: 0,
+			failedDevices: [degraded.devices[1]],
+			rebuilding: false,
+			rebuildProgress: undefined,
+		},
 	)
 	assert.equal(pools.find(({id}) => id === offline.id)?.mounted, false)
 	assert.ok(paths(await client.files.list.query({path: '/Home'})).includes('/Home/titan-main-storage-test'))
@@ -88,7 +119,71 @@ if (phase === 'shutdown') {
 		client.files.createDirectory.mutate({path: `${offline.path}/must-not-fall-back`}),
 		/data-pool-unavailable/,
 	)
+	await waitFor(
+		async () => (await client.notifications.get.query()).includes(`titan-data-pool-issue:${degraded.id}`),
+		'The degraded pool was not reported',
+		15,
+	)
 	console.log('Rebooted with a degraded mirror and an absent pool. Main storage and the remaining mirror worked.')
+
+	// Rebuild the degraded mirror on a new blank disk
+	const spare = (await client.hardware.dataPools.availableDevices.query()).find(({serial}) => serial === 'TITANRAID5')
+	assert.ok(spare, 'The blank replacement disk was not available')
+	await client.hardware.dataPools.replaceDevice.mutate({id: degraded.id, device: spare.id, confirmed: true})
+	const rebuilt = await waitFor(async () => {
+		const pool = (await client.hardware.dataPools.list.query()).find(({id}) => id === degraded.id)
+		return pool?.health === 'ONLINE' && !pool.rebuilding && pool
+	}, 'The replaced mirror did not finish rebuilding')
+	assert.deepEqual(rebuilt.devices, [degraded.devices[0], spare.id])
+	assert.deepEqual(rebuilt.failedDevices, [])
+	assert.ok(paths(await client.files.list.query({path: degraded.path})).includes(`${degraded.path}/titan-pool-test`))
+	console.log('Replaced the missing disk and rebuilt the mirror')
+
+	// Delete both pools. The present disks become free again, the absent pool is forgotten.
+	await assert.rejects(
+		client.hardware.dataPools.remove.mutate({id: degraded.id, name: 'Falsch', confirmed: true}),
+		/data-pool-name-mismatch/,
+	)
+	await client.hardware.dataPools.remove.mutate({id: degraded.id, name: 'VMs', confirmed: true})
+	await client.hardware.dataPools.remove.mutate({id: offline.id, name: 'Dateien', confirmed: true})
+	assert.deepEqual(await client.hardware.dataPools.list.query(), [])
+	await waitFor(
+		async () => {
+			const free = new Set((await client.hardware.dataPools.availableDevices.query()).map(({id}) => id))
+			return free.has(degraded.devices[0]) && free.has(spare.id)
+		},
+		'The disks of the deleted pool did not become available again',
+		15,
+	)
+	assert.ok(!(await client.files.list.query({path: '/External'})).files.some(({name}) => name === 'VMs'))
+	console.log('Deleted a pool and freed its disks, and forgot the absent pool')
+	await client.system.shutdown.mutate()
+} else if (phase === 'leftover') {
+	// The disks of the forgotten pool are back. They are offered for clearing, not for new pools.
+	const originals = JSON.parse(await readFile(poolsFile, 'utf8'))
+	const forgotten = originals.find(({name}) => name === 'Dateien')
+	const leftovers = await waitFor(
+		async () => {
+			const disks = await client.hardware.dataPools.leftoverDisks.query()
+			return forgotten.devices.every((id) => disks.some((disk) => disk.id === id)) && disks
+		},
+		'The disks of the forgotten pool were not offered for clearing',
+		30,
+	)
+	assert.ok(leftovers.every(({pool}) => pool === `titan-data-${forgotten.id}`))
+	const free = new Set((await client.hardware.dataPools.availableDevices.query()).map(({id}) => id))
+	assert.ok(forgotten.devices.every((id) => !free.has(id)))
+	for (const id of forgotten.devices) await client.hardware.dataPools.wipeLeftoverDisk.mutate({id, confirmed: true})
+	await waitFor(
+		async () => {
+			const available = new Set((await client.hardware.dataPools.availableDevices.query()).map(({id}) => id))
+			return forgotten.devices.every((id) => available.has(id))
+		},
+		'The cleared disks did not become available',
+		15,
+	)
+	assert.deepEqual(await client.hardware.dataPools.leftoverDisks.query(), [])
+	console.log('Cleared the disks of a forgotten pool for reuse')
 } else {
 	throw new Error('Invalid storage test phase')
 }

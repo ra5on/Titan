@@ -95,6 +95,10 @@ export function shouldCreateScrubErrorNotification({
 export type PoolMutation =
 	| 'RAID setup'
 	| 'additional RAID pool creation'
+	| 'additional RAID pool disk replacement'
+	| 'additional RAID pool deletion'
+	| 'additional RAID pool scrub'
+	| 'additional RAID pool disk cleanup'
 	| 'RAID device addition'
 	| 'RAID mirror addition'
 	| 'RAID accelerator addition'
@@ -534,8 +538,16 @@ export default class Raid {
 		}
 	}
 
-	withAdditionalPoolCreation<T>(job: () => Promise<T>) {
-		return this.#withPoolMutation('additional RAID pool creation', job)
+	withAdditionalPoolMutation<T>(
+		mutation:
+			| 'additional RAID pool creation'
+			| 'additional RAID pool disk replacement'
+			| 'additional RAID pool deletion'
+			| 'additional RAID pool scrub'
+			| 'additional RAID pool disk cleanup',
+		job: () => Promise<T>,
+	) {
+		return this.#withPoolMutation(mutation, job)
 	}
 
 	async hasConfigStore() {
