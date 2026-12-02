@@ -21,6 +21,7 @@ import {privateProcedure, privateProcedureWithMembers, publicProcedure, router} 
 import {accountAvatarUrl, serializeAccountAvatar} from './avatar-api.ts'
 import {OWNER_USER_ID} from './constants.ts'
 import {homeFoldersOrLegacy, untranslatedHomeFolderRoles} from '../files/home-folder-names.ts'
+import {getHostname} from '../system/system.ts'
 import type {AccountLoginValidation} from './user.ts'
 import {isWallpaperId, resolveWallpaperAppearance} from './wallpapers.ts'
 
@@ -390,7 +391,11 @@ export default router({
 		)
 		.mutation(async ({ctx, input}) => ctx.user.resetMemberPassword(input.userId, input.password)),
 
-	generateTotpUri: privateProcedureWithMembers.query(async () => totp.generateUri('Umbrel', 'umbrel.local')),
+	// Authenticator apps list the code as Titan, with the device's hostname to tell devices apart
+	generateTotpUri: privateProcedureWithMembers.query(async () => {
+		const hostname = await getHostname().catch(() => '')
+		return totp.generateUri(/^[a-z0-9-]+$/i.test(hostname) ? hostname : 'titan', 'Titan')
+	}),
 
 	enable2fa: privateProcedureWithMembers
 		.input(z.object({totpUri: z.string(), totpToken: z.string()}))
