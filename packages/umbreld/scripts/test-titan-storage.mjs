@@ -84,6 +84,12 @@ if (phase === 'shutdown') {
 		'Dateien',
 		'VMs',
 	])
+	// The browser set Titan up in German (de-DE), so the home folders are named in German on disk
+	const home = paths(await client.files.list.query({path: '/Home'}))
+	for (const folder of ['/Home/Dokumente', '/Home/Fotos', '/Home/Videos', '/Home/Downloads']) {
+		assert.ok(home.includes(folder), `${folder} is missing from /Home: ${home.join(', ')}`)
+	}
+	assert.ok(!home.includes('/Home/Documents') && !home.includes('/Home/Photos'), `English folders in /Home: ${home}`)
 	await client.files.createDirectory.mutate({path: '/Home/titan-main-storage-test'})
 	for (const pool of pools) await client.files.createDirectory.mutate({path: `${pool.path}/titan-pool-test`})
 	const rotating = await client.hardware.hddStandby.list.query()
